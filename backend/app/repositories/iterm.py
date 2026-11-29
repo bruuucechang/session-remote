@@ -59,11 +59,12 @@ class ItermSession:
     name: str
 
 
-def _osa(script: str, *args: str, retry: bool = True) -> str:
+def _osa(script: str, *args: str, retry: bool = True, app: "_App | None" = None) -> str:
     # 「Invalid index (-1719)」：逐一找分頁時剛好有別的分頁開或關，參照失效（2026-10-26 真機實測：按信任資料夾、
     # 關分頁各撞到一次）。只有「先找、找到才動作、動作完就 return」的腳本（_FIND、_LIST）可以重試；
     # 開新分頁（_NEW）可能已經開了分頁或送了指令才出錯，重試會多開一個、指令再跑一次，所以 retry=False
-    script = script.replace('tell application "iTerm2"', f'tell application "{_app().name}"')
+    # 呼叫端已經挑過（例如剛確認它在跑）就沿用，不重挑：中間換了 app 會去叫一個沒開的、把它啟動起來
+    script = script.replace('tell application "iTerm2"', f'tell application "{(app or _app()).name}"')
     for attempt in range(3):
         try:
             r = subprocess.run(["osascript", "-e", script, *args], capture_output=True, text=True, timeout=TIMEOUT)
@@ -100,9 +101,10 @@ return out
 
 def list_sessions() -> list[ItermSession]:
     # iTerm2 沒開時不要叫它——AppleScript 會把它啟動起來
-    if not is_running():
+    app = _app()
+    if not _pgrep(app.name):
         return []
-    out = _osa(_LIST)
+    out = _osa(_LIST, app=app)
     sessions = []
     for line in out.splitlines():
         parts = line.split("\t")
