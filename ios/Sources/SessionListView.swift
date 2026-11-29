@@ -326,7 +326,9 @@ struct SessionRow: View {
                         .accessibilityIdentifier("quick-\(s.id)-\(option.key)")
                     }
                 } else {
-                    NavigationLink(value: s.id) { Text("點進去回答").font(.callout) }
+                    // 不能再包一個 NavigationLink：List 一列裡有兩個同 id 的連結，一點兩個都觸發、推兩頁，
+                    // 要按兩次返回才回得去（2026-11-30）。整列本來就會跟著上面那個連結進對話頁。
+                    Text("點進去回答").font(.callout).foregroundStyle(.tint)
                 }
             }
         }
