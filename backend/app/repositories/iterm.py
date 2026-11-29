@@ -24,6 +24,34 @@ class ItermError(RuntimeError):
     pass
 
 
+# 2026-11-29 起平常用自編版 MyTerm（~/Projects/iterm2-ime），官方 iTerm2 並存當備用；兩個的程式名、
+# AppleScript 名、bundle id 都不同。挑法跟 skills 的 tools/iterm.mjs 一樣：裝了 MyTerm 就對它，
+# 只有官方版在跑、MyTerm 沒在跑時才對官方版。每次呼叫重挑（使用者可能中途換 app）。
+MYTERM = Path("/Applications/MyTerm.app")
+
+
+@dataclass(frozen=True)
+class _App:
+    name: str     # 程序名與 AppleScript 的 tell application
+    exe: str
+    bundle: str
+
+
+_MY = _App("MyTerm", str(MYTERM / "Contents/MacOS/MyTerm"), "com.bruuucemac.myterm")
+_OFFICIAL = _App("iTerm2", "/Applications/iTerm.app/Contents/MacOS/iTerm2", "com.googlecode.iterm2")
+
+
+def _pgrep(name: str) -> bool:
+    # 用 call 不用 run：測試會換掉 subprocess.run 來數 osascript 的呼叫次數
+    return subprocess.call(["pgrep", "-x", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+
+
+def _app() -> _App:
+    if MYTERM.exists() and (_pgrep(_MY.name) or not _pgrep(_OFFICIAL.name)):
+        return _MY
+    return _OFFICIAL
+
+
 @dataclass
 class ItermSession:
     id: str
@@ -31,10 +59,12 @@ class ItermSession:
     name: str
 
 
-def _osa(script: str, *args: str, retry: bool = True) -> str:
+def _osa(script: str, *args: str, retry: bool = True, app: "_App | None" = None) -> str:
     # 「Invalid index (-1719)」：逐一找分頁時剛好有別的分頁開或關，參照失效（2026-10-26 真機實測：按信任資料夾、
     # 關分頁各撞到一次）。只有「先找、找到才動作、動作完就 return」的腳本（_FIND、_LIST）可以重試；
     # 開新分頁（_NEW）可能已經開了分頁或送了指令才出錯，重試會多開一個、指令再跑一次，所以 retry=False
+    # 呼叫端已經挑過（例如剛確認它在跑）就沿用，不重挑：中間換了 app 會去叫一個沒開的、把它啟動起來
+    script = script.replace('tell application "iTerm2"', f'tell application "{(app or _app()).name}"')
     for attempt in range(3):
         try:
             r = subprocess.run(["osascript", "-e", script, *args], capture_output=True, text=True, timeout=TIMEOUT)
@@ -49,8 +79,7 @@ def _osa(script: str, *args: str, retry: bool = True) -> str:
 
 
 def is_running() -> bool:
-    r = subprocess.run(["pgrep", "-x", "iTerm2"], capture_output=True)
-    return r.returncode == 0
+    return _pgrep(_app().name)
 
 
 # 注意：在 tell iTerm2 裡面 `tab` 是 iTerm2 的「分頁」類別，不是 tab 字元，所以先在外面存起來
@@ -72,9 +101,10 @@ return out
 
 def list_sessions() -> list[ItermSession]:
     # iTerm2 沒開時不要叫它——AppleScript 會把它啟動起來
-    if not is_running():
+    app = _app()
+    if not _pgrep(app.name):
         return []
-    out = _osa(_LIST)
+    out = _osa(_LIST, app=app)
     sessions = []
     for line in out.splitlines():
         parts = line.split("\t")
@@ -147,7 +177,7 @@ def new_tab(command: str) -> str:
     """開一個新分頁跑指令，回傳分頁 id。iTerm2 沒開的話先在背景開。"""
     if not is_running():
         subprocess.Popen(
-            [str(BGRUN), "/Applications/iTerm.app/Contents/MacOS/iTerm2"],
+            [str(BGRUN), _app().exe],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
         )
         for _ in range(30):
@@ -159,7 +189,7 @@ def new_tab(command: str) -> str:
     sid = _osa(_NEW, command, retry=False)
     # iTerm2 開新視窗／分頁會把自己拉到最前面（2026-10-16 實測，前一刻 iTerm2 被隱藏時才不會）。
     # 原本在前面的不是 iTerm2 的話就切回去——跟 skills 的 tools/bgrun 同一招（Apple Event activate）。
-    if prev and prev != "com.googlecode.iterm2":
+    if prev and prev != _app().bundle:
         time.sleep(0.3)
         _restore(prev)
     return sid
