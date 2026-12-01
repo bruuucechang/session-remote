@@ -41,7 +41,16 @@ final class LiveActivityController {
         let active = state.active
         let content = ActivityContent(state: state, staleDate: nil)
         // 只更新還活著的活動，不重用已結束的活動
-        if let a = Activity<SessionsActivityAttributes>.activities.first(where: { $0.activityState == .active || $0.activityState == .stale }) {
+        let live = Activity<SessionsActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+        if live.count > 1 {
+            // app 自己開的＋筆電遠端開的會疊在一起：以前只更新第一個、筆電也只記最後一個 token，
+            // 其他的卡在舊數字（2026-12-02 動態島一直顯示 7、實際 1）。全部收掉，需要的話重開一個，
+            // 新的這個的 token 會是筆電最後記住的那一個
+            Task {
+                for a in live { await a.end(content, dismissalPolicy: .immediate) }
+                if active { self.start(content) }
+            }
+        } else if let a = live.first {
             Task {
                 if active {
                     await a.update(content)
@@ -50,15 +59,19 @@ final class LiveActivityController {
                 }
             }
         } else if active {
-            #if DEBUG && targetEnvironment(simulator)
-            // 離線、免簽章的無頭驗收沒有 APNs entitlement；只建立本機活動。
-            let pushType: PushType? = env["SR_ACTIVITY"] == "1" ? nil : .token
-            #else
-            let pushType: PushType? = .token
-            #endif
-            if let a = try? Activity.request(attributes: SessionsActivityAttributes(), content: content, pushType: pushType) {
-                observe(a)
-            }
+            start(content)
+        }
+    }
+
+    private func start(_ content: ActivityContent<SessionsActivityAttributes.ContentState>) {
+        #if DEBUG && targetEnvironment(simulator)
+        // 離線、免簽章的無頭驗收沒有 APNs entitlement；只建立本機活動。
+        let pushType: PushType? = ProcessInfo.processInfo.environment["SR_ACTIVITY"] == "1" ? nil : .token
+        #else
+        let pushType: PushType? = .token
+        #endif
+        if let a = try? Activity.request(attributes: SessionsActivityAttributes(), content: content, pushType: pushType) {
+            observe(a)
         }
     }
 
