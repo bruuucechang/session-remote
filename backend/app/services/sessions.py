@@ -197,7 +197,9 @@ def _attached(p: procs.ClaudeProc, by_tty: dict) -> procs.ClaudeProc:
     ids = procs.job_session_ids(p.job, p.config_dir)
     if not ids:
         return p
-    hits = [r for r in _state["sessions"].values() if r.get("session_id") in ids]
+    # 在鎖裡拍快照：_scan 也會在鎖外被叫（find、推播執行緒），apply_hook 同時增刪會讓遍歷炸掉（Codex 審查 #35）
+    with _lock:
+        hits = [dict(r) for r in list(_state["sessions"].values()) if r.get("session_id") in ids]
     for rec in sorted(hits, key=lambda r: r.get("updated") or "", reverse=True):
         real = by_tty.get(rec.get("tty"))
         if real and real.pid == rec.get("pid"):
