@@ -180,9 +180,31 @@ def _scan() -> list[tuple[iterm.ItermSession, procs.ClaudeProc]]:
         # 同一個 tty 上有兩個 claude（巢狀）時取 pid 小的那個，也就是使用者開的
         if p.tty not in by_tty or p.pid < by_tty[p.tty].pid:
             by_tty[p.tty] = p
-    pairs = [(s, by_tty[s.tty]) for s in iterm.list_sessions() if s.tty in by_tty]
+    pairs = [(s, _attached(by_tty[s.tty], by_tty)) for s in iterm.list_sessions() if s.tty in by_tty]
     _scan_cache = (time.time(), pairs)
     return pairs
+
+
+def _attached(p: procs.ClaudeProc, by_tty: dict) -> procs.ClaudeProc:
+    """`claude attach <編號>` 的分頁換成背景 session 真正的 claude（hook 是用它的 tty 回報的）。
+
+    背景 session 跑在自己的虛擬終端（claude bg-pty-host），分頁上只有 attach：不換的話這格永遠對不到 hook 紀錄，
+    狀態只能讀畫面猜，答完了紅點也不會少（2026-12-02 手機顯示 7 個等你、實際 2 個）。
+    對不到（背景 session 還沒回報過 hook）就照舊用分頁上的 attach。送字照樣送進分頁，attach 會轉過去。
+    """
+    if not p.job:
+        return p
+    ids = procs.job_session_ids(p.job, p.config_dir)
+    if not ids:
+        return p
+    # 在鎖裡拍快照：_scan 也會在鎖外被叫（find、推播執行緒），apply_hook 同時增刪會讓遍歷炸掉（Codex 審查 #35）
+    with _lock:
+        hits = [dict(r) for r in list(_state["sessions"].values()) if r.get("session_id") in ids]
+    for rec in sorted(hits, key=lambda r: r.get("updated") or "", reverse=True):
+        real = by_tty.get(rec.get("tty"))
+        if real and real.pid == rec.get("pid"):
+            return real
+    return p
 
 
 def _account(config_dir: str) -> dict:
