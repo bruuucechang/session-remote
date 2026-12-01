@@ -1,5 +1,6 @@
 """這台機器上正在跑的 claude 程序：在哪個 tty、哪個設定目錄（帳號）、工作目錄。"""
 
+import json
 import re
 import os
 import subprocess
@@ -14,6 +15,7 @@ class ClaudeProc:
     tty: str          # /dev/ttys003
     config_dir: str   # 空字串＝預設 ~/.claude
     cwd: str
+    job: str = ""     # `claude attach <工作編號>`：這個分頁只是接上背景 session 的畫面，真的 claude 在別的 tty
 
 
 def _run(args: list[str]) -> str:
@@ -37,18 +39,50 @@ def _config_dir(pid: int) -> str:
     return m.group(1) if m else ""
 
 
+_ATTACH = re.compile(r"(?:^|/)claude\s+attach\s+([0-9A-Za-z_-]+)")
+
+
+def _attach_jobs() -> dict[int, str]:
+    """pid → 工作編號：哪些 claude 是 `claude attach <編號>`（背景 session 接到看得見的分頁上）。"""
+    jobs = {}
+    for line in _run(["ps", "-axwwo", "pid=,args="]).splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            m = _ATTACH.search(parts[1].split(" --", 1)[0])
+            if m:
+                jobs[int(parts[0])] = m.group(1)
+    return jobs
+
+
+def job_session_ids(job: str, config_dir: str) -> set[str]:
+    """背景工作 <設定目錄>/jobs/<編號>/state.json 記的 session id（/clear 之後會換，三個欄位都收）。讀不到回空集合。"""
+    base = config_dir or os.path.join(os.path.expanduser("~"), ".claude")
+    try:
+        with open(os.path.join(base, "jobs", job, "state.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    ids = {st.get("sessionId"), st.get("resumeSessionId")}
+    if st.get("linkScanPath"):
+        ids.add(os.path.splitext(os.path.basename(st["linkScanPath"]))[0])
+    return {i for i in ids if isinstance(i, str) and i}
+
+
 def list_claude() -> list[ClaudeProc]:
     out = _run(["ps", "-axo", "pid=,tty=,comm="])
+    jobs = _attach_jobs()
     procs = []
     for line in out.splitlines():
         parts = line.split(None, 2)
         if len(parts) < 3 or parts[1] in ("??", "-"):
             continue
-        comm = parts[2].strip()
+        # 背景 session 會把程序名改成「claude bg-spare」之類：看第一個字
+        comm = parts[2].strip().split(" ", 1)[0]
         if comm != "claude" and not comm.endswith("/claude"):
             continue
         pid = int(parts[0])
-        procs.append(ClaudeProc(pid=pid, tty="/dev/" + parts[1], config_dir=_config_dir(pid), cwd=_cwd(pid)))
+        procs.append(ClaudeProc(pid=pid, tty="/dev/" + parts[1], config_dir=_config_dir(pid), cwd=_cwd(pid),
+                                job=jobs.get(pid, "")))
     return procs
 
 
