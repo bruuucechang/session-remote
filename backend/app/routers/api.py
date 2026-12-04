@@ -150,11 +150,12 @@ class NewSession(BaseModel):
     directory: str
     account: str
     prompt: str = ""
+    resume: str = ""   # Claude session id：用 --resume 接回那個 session
 
 
 @router.post("/sessions")
 def new_session(body: NewSession):
-    return {"ok": True, "id": _do(actions.new_session, body.directory, body.account, body.prompt)}
+    return {"ok": True, "id": _do(actions.new_session, body.directory, body.account, body.prompt, body.resume)}
 
 
 @router.get("/sessions/{sid}/tools/{mid}")

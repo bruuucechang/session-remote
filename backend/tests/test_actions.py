@@ -73,6 +73,18 @@ def test_new_session_prompt_after_double_dash(monkeypatch, tmp_path):
     assert cmds[0].endswith("claude -- -p")
 
 
+def test_new_session_resume(monkeypatch, tmp_path):
+    cmds = []
+    monkeypatch.setattr(actions.config, "PROJECTS_ROOT", str(tmp_path))
+    monkeypatch.setattr(actions.accounts_repo, "load", lambda: [{"id": "a", "config_dir": "/x/.claude-b"}])
+    monkeypatch.setattr(actions.iterm, "new_tab", lambda c: cmds.append(c) or "id")
+    monkeypatch.setattr(sessions, "remember_dir", lambda d: None)
+    actions.new_session(str(tmp_path), "a", "接著做", resume="7dbc9829-1b1a-4759-9ceb-9b3d27b12674")
+    assert cmds[0].endswith("claude --resume 7dbc9829-1b1a-4759-9ceb-9b3d27b12674 -- '接著做'")
+    with pytest.raises(actions.BadRequest):
+        actions.new_session(str(tmp_path), "a", "", resume="x; rm -rf ~")
+
+
 def test_retype_on_multiselect_replaces_previous_text(term):
     # 第 3 行已經打過「加辣椒」、游標就在那一行：先刪 3 個字再打新的
     sent = term(_scr("multi_typed"))
