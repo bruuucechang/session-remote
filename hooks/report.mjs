@@ -64,7 +64,11 @@ function cachedTty(sid) {
 try {
   let payload = {};
   try { payload = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch {}
-  const { tty, pid } = cachedTty(payload?.session_id || "");
+  const found = cachedTty(payload?.session_id || "");
+  // 別台的 claude（D6e1）：Air 那格的 ssh-claude.sh 帶來那格的 tty，回報要用它，session-remote 才對得到分頁。
+  // 自己這台找不到 tty（被別人的 Bash 叫起來的 claude -p）照舊不送，不准拿環境變數冒名
+  const tty = found.tty && process.env.SESSION_REMOTE_TTY ? process.env.SESSION_REMOTE_TTY : found.tty;
+  const pid = found.pid;
   await fetch(URL, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -73,6 +77,7 @@ try {
       tty,
       pid,
       config_dir: process.env.CLAUDE_CONFIG_DIR || "",
+      host: process.env.SESSION_REMOTE_HOST || "",
       payload,
     }),
     signal: AbortSignal.timeout(1500),

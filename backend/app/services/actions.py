@@ -12,7 +12,7 @@ import time
 
 from .. import config
 from ..repositories import accounts as accounts_repo
-from ..repositories import iterm, procs, projects, uploads
+from ..repositories import hosts, iterm, procs, projects, uploads
 from . import sessions, screen
 
 GAP = 0.35
@@ -172,13 +172,21 @@ MAX_UPLOAD = 15 * 1024 * 1024
 
 
 def upload(session_id: str, data: bytes, ext: str) -> str:
-    _require(session_id)
+    _, proc = _require(session_id)
     ext = ext.lower().lstrip(".")
     if ext not in uploads.EXTS:
         raise BadRequest(f"不收這種檔案：{ext}")
     if not data or len(data) > MAX_UPLOAD:
         raise BadRequest("檔案是空的或超過 15 MB")
-    return str(uploads.save(data, ext))
+    path = uploads.save(data, ext)
+    if not proc.host:
+        return str(path)
+    # 別台的 claude 讀不到這台的檔（D6e1）：放一份到那台、回那台的路徑
+    h = hosts.get(proc.host)
+    remote = hosts.put_upload(h, path.name, data) if h else None
+    if not remote:
+        raise BadRequest(f"照片傳不到 {proc.host}（連不上）")
+    return remote
 
 
 def interrupt(session_id: str) -> None:
@@ -188,7 +196,45 @@ def interrupt(session_id: str) -> None:
     sessions.mark_idle(proc.tty)
 
 
-def new_session(directory: str, account_id: str, prompt: str = "", resume: str = "") -> str:
+def _claude_args(prompt: str, resume: str) -> list[str]:
+    args = []
+    resume = resume.strip()
+    if resume:
+        # 接回收掉的 session（office 的 Discord 討論串，D6c）：只收 session id 的字元，不讓它變成別的參數
+        if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", resume):
+            raise BadRequest("resume 不是 session id")
+        args += ["--resume", resume]
+    prompt = prompt.strip()
+    if prompt:
+        # 第一句話當成 claude 的參數：開起來就直接開工（互動模式，之後照常能接著聊）
+        # 前面加 --：第一句話以「-」開頭時才不會被當成 claude 的參數
+        args += ["--", prompt]
+    return args
+
+
+def _new_remote(name: str, directory: str, prompt: str, resume: str) -> str:
+    """分頁開在這台、claude 跑在別台（D6e1）：hooks/ssh-claude.sh 帶這格 tty 與反向通道 ssh 過去。
+    帳號用那台環境自己的登入，account 不看。"""
+    h = hosts.get(name)
+    if not h:
+        raise BadRequest(f"沒有這台機器：{name}")
+    root = os.path.normpath(h["projects"])
+    target = os.path.normpath(directory)
+    if ".." in directory.split("/") or not target.startswith(root + os.sep):
+        raise BadRequest(f"只能開在 {name} 的 {root} 底下的資料夾")
+    if not hosts.remote_isdir(h, target):
+        raise BadRequest(f"{name} 上沒有這個資料夾（或連不上）：{target}")
+    # 反向通道接回開這格的這個服務（測試用的第二個實例也對得上）
+    argv = ["env", f"SESSION_REMOTE_PORT={config.API_PORT}", str(config.SSH_LAUNCHER), h["ssh"], name, h.get("home") or "", target, *_claude_args(prompt, resume)]
+    sid = iterm.new_tab(shlex.join(argv))
+    sessions.remember_dir(target)
+    return sid
+
+
+def new_session(directory: str, account_id: str, prompt: str = "", resume: str = "", host: str = "") -> str:
+    """host：空的或 local＝這台；其他是 hosts.json 裡的機器名（--resume 要回原本那台，紀錄檔在那裡）。"""
+    if host and host != hosts.LOCAL:
+        return _new_remote(host, directory, prompt, resume)
     root = os.path.realpath(config.PROJECTS_ROOT)
     target = os.path.realpath(directory)
     if not (target == root or target.startswith(root + os.sep)) or not os.path.isdir(target):
@@ -203,17 +249,9 @@ def new_session(directory: str, account_id: str, prompt: str = "", resume: str =
         run = "env -u CLAUDE_CONFIG_DIR claude"
     else:
         run = f"CLAUDE_CONFIG_DIR={shlex.quote(cfg)} claude"
-    resume = resume.strip()
-    if resume:
-        # 接回收掉的 session（office 的 Discord 討論串，D6c）：只收 session id 的字元，不讓它變成別的參數
-        if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", resume):
-            raise BadRequest("resume 不是 session id")
-        run += " --resume " + resume
-    prompt = prompt.strip()
-    if prompt:
-        # 第一句話當成 claude 的參數：開起來就直接開工（互動模式，之後照常能接著聊）
-        # 前面加 --：第一句話以「-」開頭時才不會被當成 claude 的參數
-        run += " -- " + shlex.quote(prompt)
+    extra = _claude_args(prompt, resume)
+    if extra:
+        run += " " + shlex.join(extra)
     sid = iterm.new_tab(f"cd {shlex.quote(target)} && {run}")
     sessions.remember_dir(target)
     return sid
@@ -229,6 +267,10 @@ def recent_dirs() -> list[str]:
     return [d for d in sessions.recent_dirs()
             if d.startswith(root + os.sep) and os.path.isdir(d)
             and not any(part.startswith(".") for part in os.path.relpath(d, root).split(os.sep))][:6]
+
+
+def host_list() -> list[str]:
+    return [hosts.LOCAL, *hosts.names()]
 
 
 def account_list() -> list[dict]:

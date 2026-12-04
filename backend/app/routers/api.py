@@ -151,11 +151,12 @@ class NewSession(BaseModel):
     account: str
     prompt: str = ""
     resume: str = ""   # Claude session id：用 --resume 接回那個 session
+    host: str = ""     # 空的或 local＝這台；別台的名字見 GET /api/options 的 hosts（D6e1）
 
 
 @router.post("/sessions")
 def new_session(body: NewSession):
-    return {"ok": True, "id": _do(actions.new_session, body.directory, body.account, body.prompt, body.resume)}
+    return {"ok": True, "id": _do(actions.new_session, body.directory, body.account, body.prompt, body.resume, body.host)}
 
 
 @router.get("/sessions/{sid}/tools/{mid}")
@@ -176,7 +177,8 @@ def search(sid: str, q: str = ""):
 
 @router.get("/options")
 def options():
-    return {"projects": actions.project_dirs(), "recent": actions.recent_dirs(), "accounts": actions.account_list()}
+    return {"projects": actions.project_dirs(), "recent": actions.recent_dirs(), "accounts": actions.account_list(),
+            "hosts": actions.host_list()}
 
 
 class Device(BaseModel):

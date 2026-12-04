@@ -14,13 +14,14 @@ class HookEvent(BaseModel):
     pid: int | None = None
     config_dir: str = ""
     payload: dict = {}
+    host: str = ""   # 別台經 ssh 反向通道回報（D6e1）；通道的這一端在本機，所以照樣只收本機
 
 
 @router.post("/hook")
 def hook(body: HookEvent, request: Request):
     if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "hook 只收本機")
-    sessions.apply_hook(body.event, body.tty, body.pid, body.config_dir, body.payload)
+    sessions.apply_hook(body.event, body.tty, body.pid, body.config_dir, body.payload, body.host)
     return {"ok": True}
 
 

@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timezone
 
 from ..repositories import contexts, accounts as accounts_repo
-from ..repositories import iterm, procs, store, transcripts
+from ..repositories import hosts, iterm, procs, store, transcripts
 from . import background, events, notify, screen, transcript
 
 WAITING, WORKING, DONE, IDLE, UNKNOWN = "waiting", "working", "done", "idle", "unknown"
@@ -52,7 +52,9 @@ def _set(rec: dict, status: str, pending=None, activity=None) -> bool:
 # ---------------------------------------------------------------- hook 進來
 
 
-def apply_hook(event: str, tty: str | None, pid: int | None, config_dir: str, payload: dict) -> None:
+def apply_hook(event: str, tty: str | None, pid: int | None, config_dir: str, payload: dict,
+               host: str = "") -> None:
+    """host 不是空的：別台的 claude 經 ssh 反向通道回報（D6e1），tty 是這台那格分頁的、pid 是別台的。"""
     if not tty:
         return
     with _lock:
@@ -70,11 +72,14 @@ def apply_hook(event: str, tty: str | None, pid: int | None, config_dir: str, pa
         rec = sessions.get(tty)
         sid = payload.get("session_id")
         # 同一個 tty 換了一個 claude（舊的關掉、新的開起來）：整筆重來
-        if rec is None or rec.get("pid") != pid or (sid and rec.get("session_id") not in (None, sid)):
-            rec = {"tty": tty, "status": IDLE, "status_since": _now(), "pending": None, "activity": ""}
+        if (rec is None or rec.get("pid") != pid or (rec.get("host") or "") != host
+                or (sid and rec.get("session_id") not in (None, sid))):
+            rec = {"tty": tty, "status": IDLE, "status_since": _now(), "pending": None, "activity": "",
+                   "created": time.time()}
             sessions[tty] = rec
         rec.update({
             "pid": pid,
+            "host": host,
             "config_dir": config_dir,
             "session_id": sid or rec.get("session_id"),
             "transcript_path": payload.get("transcript_path") or rec.get("transcript_path"),
@@ -118,7 +123,10 @@ def apply_hook(event: str, tty: str | None, pid: int | None, config_dir: str, pa
             _set(rec, DONE)
             # 先記下來：沒人打開手機列表時，背景結束也要有人看到
             # ps 失敗（None）也先記：交給看門的去判斷，不然當下就推了「完工」
-            if pid and _bg_labels(pid, fresh=True) != []:
+            # 別台的 pid 在這台是不相干的程序，背景任務看不到（D6e1 不做）
+            if host:
+                _untrack(tty)
+            elif pid and _bg_labels(pid, fresh=True) != []:
                 _track(tty, pid)
             elif prev != DONE:
                 # 背景結束後被叫醒、這一輪做完沒有新背景：這次 Stop 自己就推完工，看門的不准再推一次
@@ -175,13 +183,14 @@ def _scan() -> list[tuple[iterm.ItermSession, procs.ClaudeProc]]:
     global _scan_cache
     if time.time() - _scan_cache[0] < _SCAN_TTL:
         return _scan_cache[1]
+    started = time.time()   # ps 的快照時間：別台紀錄綁 ssh pid 時要比紀錄新（_record_for）
     by_tty = {}
     for p in procs.list_claude():
         # 同一個 tty 上有兩個 claude（巢狀）時取 pid 小的那個，也就是使用者開的
         if p.tty not in by_tty or p.pid < by_tty[p.tty].pid:
             by_tty[p.tty] = p
     pairs = [(s, _attached(by_tty[s.tty], by_tty)) for s in iterm.list_sessions() if s.tty in by_tty]
-    _scan_cache = (time.time(), pairs)
+    _scan_cache = (started, pairs)
     return pairs
 
 
@@ -217,9 +226,31 @@ def _account(config_dir: str) -> dict:
 
 def _record_for(proc: procs.ClaudeProc) -> dict:
     rec = _state["sessions"].get(proc.tty)
-    if rec and rec.get("pid") == proc.pid:
+    if not rec or (rec.get("host") or "") != proc.host:
+        return {}
+    # 別台的：分頁上的 pid 是 ssh，紀錄裡的是那台的 claude，對不起來。第一次對上就記下這條 ssh 的 pid，
+    # 之後同一格換了一條 ssh（舊的斷線、SessionEnd 沒送到）就不再套舊紀錄；新的 hook 進來會整筆重來
+    # 程序清單是紀錄建立之前拍的（快取還沒更新，看到的可能是舊的那條 ssh）就先不綁，下一次再綁
+    if proc.host:
+        if "tab_pid" not in rec:
+            # 紀錄比這條 ssh 早（差超過 2 秒，etime 只到秒）：是上一條 ssh 留下、還沒被讀過的
+            if proc.started and "created" in rec and rec["created"] < proc.started - 2:
+                return {}
+            if _scan_cache[0] < rec.get("created", 0):
+                return rec
+            rec["tab_pid"] = proc.pid
+        return rec if rec["tab_pid"] == proc.pid else {}
+    if rec.get("pid") == proc.pid:
         return rec
     return {}
+
+
+def _read_transcript(rec: dict, path: str) -> list[dict]:
+    host = rec.get("host")
+    if not host:
+        return transcripts.read(path)
+    h = hosts.get(host)
+    return transcripts.read_remote(h["ssh"], path) if h else []
 
 
 def _transcript_path(rec: dict, proc: procs.ClaudeProc) -> str | None:
@@ -332,13 +363,13 @@ def _ensure_watch() -> None:
 def _view(s: iterm.ItermSession, proc: procs.ClaudeProc, with_messages: bool = False) -> dict:
     rec = _record_for(proc)
     path = _transcript_path(rec, proc)
-    built = transcript.build(transcripts.read(path)) if path else {"title": None, "messages": []}
+    built = transcript.build(_read_transcript(rec, path)) if path else {"title": None, "messages": []}
     cwd = rec.get("cwd") or proc.cwd
     # 還沒有標題時用資料夾名：iTerm2 分頁名在這之前是 shell 的指令（例如「cd (claude)」），沒有意義
     name = built["title"] or os.path.basename(cwd.rstrip("/")) or s.name.strip()
     status, pending = rec.get("status", UNKNOWN), rec.get("pending")
     # 工作中不算：前景指令也是子程序，數字不準
-    bg = [] if status == WORKING else (_bg_labels(proc.pid) or [])
+    bg = [] if status == WORKING or proc.host else (_bg_labels(proc.pid) or [])
     if bg and status in (DONE, IDLE) and proc.tty not in _bg:
         _track(proc.tty, proc.pid)
     status = effective_status(status, bg)
@@ -356,7 +387,8 @@ def _view(s: iterm.ItermSession, proc: procs.ClaudeProc, with_messages: bool = F
         "tty": proc.tty,
         "name": name,
         "cwd": cwd,
-        "account": _account(proc.config_dir),
+        "account": {"id": f"host:{proc.host}", "label": proc.host} if proc.host else _account(proc.config_dir),
+        "host": proc.host or hosts.LOCAL,
         "status": status,
         "status_since": rec.get("status_since"),
         "activity": rec.get("activity", ""),
@@ -364,7 +396,8 @@ def _view(s: iterm.ItermSession, proc: procs.ClaudeProc, with_messages: bool = F
         "background": bg,
         "last_text": transcript.last_text(built["messages"])[:300],
         "session_id": rec.get("session_id"),
-        "context_pct": contexts.pct(rec.get("session_id")),
+        # statusline 寫的 context 檔在別台
+        "context_pct": None if proc.host else contexts.pct(rec.get("session_id")),
         "starred": s.id in store.load("stars"),
     }
     if with_messages:
@@ -435,8 +468,9 @@ def _entries(session_id: str) -> list[dict] | None:
     hit = find(session_id)
     if not hit:
         return None
-    path = _transcript_path(_record_for(hit[1]), hit[1])
-    return transcripts.read(path) if path else []
+    rec = _record_for(hit[1])
+    path = _transcript_path(rec, hit[1])
+    return _read_transcript(rec, path) if path else []
 
 
 def tool_detail(session_id: str, message_id: str) -> dict | None:
