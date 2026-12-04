@@ -226,8 +226,12 @@ def _record_for(proc: procs.ClaudeProc) -> dict:
     rec = _state["sessions"].get(proc.tty)
     if not rec or (rec.get("host") or "") != proc.host:
         return {}
-    # 別台的：分頁上的 pid 是 ssh，紀錄裡的是那台的 claude，對不起來；同一格 tty 上的 ssh 就是它
-    if proc.host or rec.get("pid") == proc.pid:
+    # 別台的：分頁上的 pid 是 ssh，紀錄裡的是那台的 claude，對不起來。第一次對上就記下這條 ssh 的 pid，
+    # 之後同一格換了一條 ssh（舊的斷線、SessionEnd 沒送到）就不再套舊紀錄；新的 hook 進來會整筆重來
+    if proc.host:
+        tab = rec.setdefault("tab_pid", proc.pid)
+        return rec if tab == proc.pid else {}
+    if rec.get("pid") == proc.pid:
         return rec
     return {}
 

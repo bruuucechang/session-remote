@@ -13,7 +13,13 @@ tty=$(tty)
 n=${tty##*ttys}
 port=$((25000 + 10#$n))
 local_port=${SESSION_REMOTE_PORT:-5391}
-launcher="${home:-\$HOME}/Projects/session-remote/hooks/remote-claude.sh"
-remote="SESSION_REMOTE_TTY=$tty SESSION_REMOTE_HOST=$name SESSION_REMOTE_PORT=$port REMOTE_HOME=$(printf %q "$home") $launcher $(printf '%q ' "$dir" "$@")"
+[[ $name =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "機器名只收英數與 _.-：$name"; exit 2; }
+# 遠端指令由那台的 shell 解析：每個值都 %q；沒給 home 時才留 "$HOME" 讓那台展開
+if [ -n "$home" ]; then
+  launcher="$(printf %q "$home/Projects/session-remote/hooks/remote-claude.sh")"
+else
+  launcher='"$HOME"/Projects/session-remote/hooks/remote-claude.sh'
+fi
+remote="SESSION_REMOTE_TTY=$(printf %q "$tty") SESSION_REMOTE_HOST=$name SESSION_REMOTE_PORT=$port REMOTE_HOME=$(printf %q "$home") $launcher $(printf '%q ' "$dir" "$@")"
 exec ssh -t -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=4 \
   -R "$port:127.0.0.1:$local_port" "$ssh_alias" "$remote"

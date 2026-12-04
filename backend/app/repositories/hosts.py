@@ -9,12 +9,22 @@ home 是 claude 跑起來時的 HOME（同一台機器上借另一個帳號的�
 """
 
 import json
+import re
 import shlex
 import subprocess
+import threading
+import time
 
 from .. import config
 
 LOCAL = "local"
+# 機器名會放進 ssh 的遠端指令、也是 ps 參數裡認格子的字：只收簡單的字元
+NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
+# 連不上（逾時、ssh 255）之後這段時間內不再試、直接回 None：列表拿著 sessions 的鎖逐格讀紀錄，
+# 一台斷線不能讓每一格都等滿逾時（推算，未驗證）
+DOWN_S = 30.0
+_down: dict[str, float] = {}
+_down_lock = threading.Lock()
 
 
 def load() -> dict[str, dict]:
@@ -22,7 +32,10 @@ def load() -> dict[str, dict]:
         data = json.loads(config.HOSTS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("ssh") and v.get("projects")}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items()
+            if NAME_RE.fullmatch(k) and k != LOCAL and isinstance(v, dict) and v.get("ssh") and v.get("projects")}
 
 
 def names() -> list[str]:
@@ -39,12 +52,22 @@ def ssh_opts() -> list[str]:
             "-o", "ConnectTimeout=5", "-o", "BatchMode=yes"]
 
 
-def run(ssh: str, cmd: str, timeout: float = 8) -> bytes | None:
-    """在別台跑一行指令，回傳 stdout；連不上、逾時、結束碼不是 0 都回 None。"""
+def run(ssh: str, cmd: str, timeout: float = 4) -> bytes | None:
+    """在別台跑一行指令，回傳 stdout；連不上、逾時、結束碼不是 0 都回 None。
+    連不上（逾時、ssh 自己的 255）記下來，DOWN_S 秒內同一台直接回 None。"""
+    with _down_lock:
+        if time.time() < _down.get(ssh, 0):
+            return None
     try:
         r = subprocess.run(["ssh", *ssh_opts(), ssh, cmd], capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
+        r = None
+    if r is None or r.returncode == 255:
+        with _down_lock:
+            _down[ssh] = time.time() + DOWN_S
         return None
+    with _down_lock:
+        _down.pop(ssh, None)
     return r.stdout if r.returncode == 0 else None
 
 

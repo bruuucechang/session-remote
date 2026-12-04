@@ -190,3 +190,77 @@ def test_local_host_names_mean_local(opened, monkeypatch, tmp_path):
 
 def test_host_list():
     assert hosts.names() == ["mani"]
+
+
+# ---------------------------------------------------------------- 審查補的（PR #38 Codex）
+
+
+def test_new_ssh_on_same_tty_does_not_reuse_old_record():
+    # 舊 ssh 斷線、SessionEnd 沒送到，同一格又開一條到同一台：新的還沒回報前不准套舊的對話
+    sessions.apply_hook("Stop", "/dev/ttys012", 4321, "", {"session_id": "s1"}, host="mani")
+    old = P(pid=20, tty="/dev/ttys012", config_dir="", cwd="", host="mani")
+    rec = sessions._record_for(old)
+    assert rec and rec["session_id"] == "s1"
+    assert sessions._record_for(P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani")) == {}
+    # 新的那條回報了：整筆重來、綁到新的 ssh
+    sessions.apply_hook("SessionStart", "/dev/ttys012", 5555, "", {"session_id": "s2"}, host="mani")
+    assert sessions._record_for(P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani"))["session_id"] == "s2"
+
+
+def test_run_skips_host_after_connection_failure(monkeypatch):
+    import subprocess
+    calls = []
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    monkeypatch.setattr(hosts.subprocess, "run", fake_run)
+    monkeypatch.setattr(hosts, "_down", {})
+    assert hosts.run("mani", "true") is None
+    assert hosts.run("mani", "true") is None
+    # 一台斷線不能讓列表的每一格都等滿逾時
+    assert len(calls) == 1
+
+
+def test_run_nonzero_exit_is_not_down(monkeypatch):
+    import subprocess
+    calls = []
+    monkeypatch.setattr(hosts.subprocess, "run",
+                        lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 1, b"", b""))
+    monkeypatch.setattr(hosts, "_down", {})
+    assert hosts.run("mani", "test -d /x") is None
+    assert hosts.run("mani", "test -d /x") is None
+    assert len(calls) == 2
+
+
+def test_hosts_rejects_unsafe_names(tmp_path, monkeypatch):
+    f = tmp_path / "h.json"
+    f.write_text(json.dumps({"mani; printf X; #": HOSTS["mani"], "local": HOSTS["mani"], "ok-1": HOSTS["mani"]}))
+    monkeypatch.setattr(config, "HOSTS_FILE", f)
+    assert hosts.names() == ["ok-1"]
+
+
+def test_ssh_launcher_quotes_remote_command(tmp_path):
+    import os
+    import subprocess
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    out = tmp_path / "argv"
+    (bin_ / "tty").write_text("#!/bin/bash\necho /dev/ttys012\n")
+    (bin_ / "ssh").write_text(f"#!/bin/bash\nprintf '%s\\n' \"${{@: -1}}\" > {out}\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+    home = "/Users/m/b h"
+    subprocess.run([str(config.SSH_LAUNCHER), "mani", "mani", home, "/Users/m/b h/Projects/a b", "--", "x; echo HACK"],
+                   env=env, check=True)
+    remote = out.read_text().rstrip("\n")
+    # 那台的 shell 拆開來：每個值都是一整個字、沒有多跑指令
+    words = shlex.split(remote)
+    assert words[:4] == ["SESSION_REMOTE_TTY=/dev/ttys012", "SESSION_REMOTE_HOST=mani", "SESSION_REMOTE_PORT=25012",
+                         f"REMOTE_HOME={home}"]
+    assert words[4:] == [f"{home}/Projects/session-remote/hooks/remote-claude.sh", "/Users/m/b h/Projects/a b",
+                         "--", "x; echo HACK"]
+    bad = subprocess.run([str(config.SSH_LAUNCHER), "mani", "mani; printf INJECTED; #", home, "/d"], env=env,
+                         capture_output=True, text=True)
+    assert bad.returncode == 2
