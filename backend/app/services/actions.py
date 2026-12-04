@@ -172,13 +172,21 @@ MAX_UPLOAD = 15 * 1024 * 1024
 
 
 def upload(session_id: str, data: bytes, ext: str) -> str:
-    _require(session_id)
+    _, proc = _require(session_id)
     ext = ext.lower().lstrip(".")
     if ext not in uploads.EXTS:
         raise BadRequest(f"不收這種檔案：{ext}")
     if not data or len(data) > MAX_UPLOAD:
         raise BadRequest("檔案是空的或超過 15 MB")
-    return str(uploads.save(data, ext))
+    path = uploads.save(data, ext)
+    if not proc.host:
+        return str(path)
+    # 別台的 claude 讀不到這台的檔（D6e1）：放一份到那台、回那台的路徑
+    h = hosts.get(proc.host)
+    remote = hosts.put_upload(h, path.name, data) if h else None
+    if not remote:
+        raise BadRequest(f"照片傳不到 {proc.host}（連不上）")
+    return remote
 
 
 def interrupt(session_id: str) -> None:

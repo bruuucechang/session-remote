@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import os
 import subprocess
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ class ClaudeProc:
     cwd: str
     job: str = ""     # `claude attach <工作編號>`：這個分頁只是接上背景 session 的畫面，真的 claude 在別的 tty
     host: str = ""    # 不是空的＝分頁上是 ssh、claude 跑在那台（D6e1）；pid 是 ssh 的
+    started: float = 0.0   # 別台的：這條 ssh 開始的時間（epoch 秒，精度 1 秒）；0＝不知道
 
 
 def _run(args: list[str]) -> str:
@@ -65,6 +67,20 @@ def _attach_job(args: str) -> str:
     return m.group(1) if m else ""
 
 
+def _etime_s(text: str) -> int | None:
+    """ps 的 etime（[[dd-]hh:]mm:ss）換成秒；看不懂回 None。不用 lstart：它照語系印月份名。"""
+    m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", text.strip())
+    if not m:
+        return None
+    d, h, mi, sec = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + sec
+
+
+def _started(pid: int) -> float:
+    e = _etime_s(_run(["ps", "-o", "etime=", "-p", str(pid)]))
+    return time.time() - e if e is not None else 0.0
+
+
 def _remote(args: str) -> tuple[str, str] | None:
     """(機器名, 那台的工作目錄)；不是 ssh-claude.sh 開的 ssh 回 None。"""
     m = _REMOTE_HOST.search(args)
@@ -103,7 +119,8 @@ def list_claude() -> list[ClaudeProc]:
         if comm in ("ssh", "/usr/bin/ssh"):
             remote = _remote(args.get(pid, ""))
             if remote:
-                procs.append(ClaudeProc(pid=pid, tty=tty, config_dir="", cwd=remote[1], host=remote[0]))
+                procs.append(ClaudeProc(pid=pid, tty=tty, config_dir="", cwd=remote[1], host=remote[0],
+                                        started=_started(pid)))
             continue
         if comm != "claude" and not comm.endswith("/claude"):
             continue

@@ -300,3 +300,40 @@ def test_install_remote_quotes_home(tmp_path):
     assert shlex.split(cmds[1]) == ["cat", ">", f"{dest}/report.mjs"]
     for c in cmds:
         assert "$(" not in c.replace("\\$(", "")
+
+
+def test_unbound_record_older_than_ssh_is_not_used(monkeypatch):
+    # 舊 session 還沒被讀過就斷線（沒綁 ssh pid）、SessionEnd 沒到，同格又開一條：紀錄比新 ssh 早，不准套
+    sessions.apply_hook("Stop", "/dev/ttys012", 4321, "", {"session_id": "old"}, host="mani")
+    monkeypatch.setattr(sessions, "_scan_cache", (sessions.time.time() + 100, []))
+    new = P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani", started=sessions.time.time() + 60)
+    assert sessions._record_for(new) == {}
+    # ssh 比紀錄早開（正常情況）：照用
+    same = P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani", started=sessions.time.time() - 5)
+    assert sessions._record_for(same)["session_id"] == "old"
+
+
+def test_etime_parse():
+    assert procs._etime_s("05:07") == 307
+    assert procs._etime_s(" 1:02:03\n") == 3723
+    assert procs._etime_s("2-01:00:00") == 2 * 86400 + 3600
+    assert procs._etime_s("") is None
+
+
+def test_upload_for_remote_session_goes_to_that_host(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "up")
+    tab = P(pid=20, tty="/dev/ttys012", config_dir="", cwd="", host="mani")
+    monkeypatch.setattr(actions, "_require", lambda sid: (None, tab))
+    sent = []
+
+    def fake_run(ssh, cmd, timeout=4, input=None):
+        sent.append((ssh, cmd, input))
+        return b"/Users/m/bh/.session-remote/uploads/x.png"
+    monkeypatch.setattr(hosts, "run", fake_run)
+    got = actions.upload("tab1", b"PNG", "png")
+    assert got == "/Users/m/bh/.session-remote/uploads/x.png"
+    assert sent[0][0] == "mani" and sent[0][2] == b"PNG" and "/Users/m/bh/.session-remote/uploads" in sent[0][1]
+    # 連不上：不准回這台的路徑假裝成功
+    monkeypatch.setattr(hosts, "run", lambda *a, **k: None)
+    with pytest.raises(actions.BadRequest):
+        actions.upload("tab1", b"PNG", "png")

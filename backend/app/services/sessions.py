@@ -233,6 +233,9 @@ def _record_for(proc: procs.ClaudeProc) -> dict:
     # 程序清單是紀錄建立之前拍的（快取還沒更新，看到的可能是舊的那條 ssh）就先不綁，下一次再綁
     if proc.host:
         if "tab_pid" not in rec:
+            # 紀錄比這條 ssh 早（差超過 2 秒，etime 只到秒）：是上一條 ssh 留下、還沒被讀過的
+            if proc.started and "created" in rec and rec["created"] < proc.started - 2:
+                return {}
             if _scan_cache[0] < rec.get("created", 0):
                 return rec
             rec["tab_pid"] = proc.pid

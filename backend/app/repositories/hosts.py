@@ -52,14 +52,15 @@ def ssh_opts() -> list[str]:
             "-o", "ConnectTimeout=5", "-o", "BatchMode=yes"]
 
 
-def run(ssh: str, cmd: str, timeout: float = 4) -> bytes | None:
+def run(ssh: str, cmd: str, timeout: float = 4, input: bytes | None = None) -> bytes | None:
     """在別台跑一行指令，回傳 stdout；連不上、逾時、結束碼不是 0 都回 None。
     連不上（逾時、ssh 自己的 255）記下來，DOWN_S 秒內同一台直接回 None。"""
     with _down_lock:
         if time.time() < _down.get(ssh, 0):
             return None
     try:
-        r = subprocess.run(["ssh", *ssh_opts(), ssh, cmd], capture_output=True, timeout=timeout)
+        r = subprocess.run(["ssh", *ssh_opts(), ssh, cmd], capture_output=True, timeout=timeout,
+                           input=input if input is not None else b"")
     except (subprocess.TimeoutExpired, OSError):
         r = None
     if r is None or r.returncode == 255:
@@ -73,3 +74,13 @@ def run(ssh: str, cmd: str, timeout: float = 4) -> bytes | None:
 
 def remote_isdir(host: dict, path: str) -> bool:
     return run(host["ssh"], f"test -d {shlex.quote(path)} && echo y") == b"y\n"
+
+
+def put_upload(host: dict, name: str, data: bytes) -> str | None:
+    """手機傳的照片放到那台（claude 在那台，讀不到這台的檔）；回傳那台的絕對路徑，失敗回 None。"""
+    home = host.get("home")
+    base = shlex.quote(home) if home else '"$HOME"'
+    cmd = (f'd={base}/.session-remote/uploads && mkdir -p "$d" && cat > "$d"/{shlex.quote(name)} '
+           f'&& printf %s "$d"/{shlex.quote(name)}')
+    out = run(host["ssh"], cmd, timeout=30, input=data)
+    return out.decode("utf-8", "replace") if out else None
