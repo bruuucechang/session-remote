@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 import time
 import os
 import subprocess
@@ -49,7 +50,7 @@ _ATTACH = re.compile(r"(?:^|/)claude\s+attach\s+([0-9A-Za-z_-]+)")
 
 # hooks/ssh-claude.sh 開的 ssh：遠端指令裡帶著 SESSION_REMOTE_HOST 與開場腳本後面的工作目錄
 _REMOTE_HOST = re.compile(r"\bSESSION_REMOTE_HOST=(\S+)")
-_REMOTE_DIR = re.compile(r"/remote-claude\.sh\s+(\S+)")
+_REMOTE_DIR = re.compile(r"/remote-claude\.sh\s+(.*)")
 
 
 def _all_args() -> dict[int, str]:
@@ -87,7 +88,14 @@ def _remote(args: str) -> tuple[str, str] | None:
     if not m:
         return None
     d = _REMOTE_DIR.search(args)
-    return m.group(1), (d.group(1) if d else "")
+    cwd = ""
+    if d:
+        # ssh-claude.sh 用 printf %q 編過（空白變成「\ 」）：照 shell 的規則拆回第一個字
+        try:
+            cwd = (shlex.split(d.group(1)) or [""])[0]
+        except ValueError:
+            cwd = d.group(1).split()[0]
+    return m.group(1), cwd
 
 
 def job_session_ids(job: str, config_dir: str) -> set[str]:

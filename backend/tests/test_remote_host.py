@@ -337,3 +337,9 @@ def test_upload_for_remote_session_goes_to_that_host(monkeypatch, tmp_path):
     monkeypatch.setattr(hosts, "run", lambda *a, **k: None)
     with pytest.raises(actions.BadRequest):
         actions.upload("tab1", b"PNG", "png")
+
+
+def test_remote_dir_with_space_is_unescaped():
+    args = ("ssh -t mani SESSION_REMOTE_TTY=/dev/ttys012 SESSION_REMOTE_HOST=mani "
+            "/Users/m/bh/Projects/session-remote/hooks/remote-claude.sh /Users/m/bh/Projects/my\\ project -- hi")
+    assert procs._remote(args) == ("mani", "/Users/m/bh/Projects/my project")
