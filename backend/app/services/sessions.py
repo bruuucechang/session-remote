@@ -74,7 +74,8 @@ def apply_hook(event: str, tty: str | None, pid: int | None, config_dir: str, pa
         # 同一個 tty 換了一個 claude（舊的關掉、新的開起來）：整筆重來
         if (rec is None or rec.get("pid") != pid or (rec.get("host") or "") != host
                 or (sid and rec.get("session_id") not in (None, sid))):
-            rec = {"tty": tty, "status": IDLE, "status_since": _now(), "pending": None, "activity": ""}
+            rec = {"tty": tty, "status": IDLE, "status_since": _now(), "pending": None, "activity": "",
+                   "created": time.time()}
             sessions[tty] = rec
         rec.update({
             "pid": pid,
@@ -182,13 +183,14 @@ def _scan() -> list[tuple[iterm.ItermSession, procs.ClaudeProc]]:
     global _scan_cache
     if time.time() - _scan_cache[0] < _SCAN_TTL:
         return _scan_cache[1]
+    started = time.time()   # ps 的快照時間：別台紀錄綁 ssh pid 時要比紀錄新（_record_for）
     by_tty = {}
     for p in procs.list_claude():
         # 同一個 tty 上有兩個 claude（巢狀）時取 pid 小的那個，也就是使用者開的
         if p.tty not in by_tty or p.pid < by_tty[p.tty].pid:
             by_tty[p.tty] = p
     pairs = [(s, _attached(by_tty[s.tty], by_tty)) for s in iterm.list_sessions() if s.tty in by_tty]
-    _scan_cache = (time.time(), pairs)
+    _scan_cache = (started, pairs)
     return pairs
 
 
@@ -228,9 +230,13 @@ def _record_for(proc: procs.ClaudeProc) -> dict:
         return {}
     # 別台的：分頁上的 pid 是 ssh，紀錄裡的是那台的 claude，對不起來。第一次對上就記下這條 ssh 的 pid，
     # 之後同一格換了一條 ssh（舊的斷線、SessionEnd 沒送到）就不再套舊紀錄；新的 hook 進來會整筆重來
+    # 程序清單是紀錄建立之前拍的（快取還沒更新，看到的可能是舊的那條 ssh）就先不綁，下一次再綁
     if proc.host:
-        tab = rec.setdefault("tab_pid", proc.pid)
-        return rec if tab == proc.pid else {}
+        if "tab_pid" not in rec:
+            if _scan_cache[0] < rec.get("created", 0):
+                return rec
+            rec["tab_pid"] = proc.pid
+        return rec if rec["tab_pid"] == proc.pid else {}
     if rec.get("pid") == proc.pid:
         return rec
     return {}

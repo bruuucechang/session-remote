@@ -7,7 +7,15 @@ cd "$(dirname "$0")/.."
 name=$1
 hosts=${SESSION_REMOTE_HOSTS:-backend/data/hosts.json}
 read -r ssh_alias home < <(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))[sys.argv[2]]; print(h["ssh"], h.get("home") or "")' "$hosts" "$name")
-dest="${home:-\$HOME}/Projects/session-remote/hooks"
+# 遠端指令由那台的 shell 解析：路徑一律 %q；沒給 home 時才留 "$HOME" 讓那台展開
+if [ -n "$home" ]; then
+  dest=$(printf %q "$home/Projects/session-remote/hooks")
+else
+  dest='"$HOME"/Projects/session-remote/hooks'
+fi
 ssh "$ssh_alias" "mkdir -p $dest"
-scp -q hooks/report.mjs hooks/remote-claude.sh "$ssh_alias:$dest/"
+# scp 的遠端路徑也經那台的 shell 展開：用 cat 寫檔，避開 scp 自己的引號規則
+for f in report.mjs remote-claude.sh; do
+  ssh "$ssh_alias" "cat > $dest/$f" < "hooks/$f"
+done
 ssh "$ssh_alias" "chmod +x $dest/remote-claude.sh && ls -l $dest"

@@ -195,15 +195,17 @@ def test_host_list():
 # ---------------------------------------------------------------- 審查補的（PR #38 Codex）
 
 
-def test_new_ssh_on_same_tty_does_not_reuse_old_record():
+def test_new_ssh_on_same_tty_does_not_reuse_old_record(monkeypatch):
     # 舊 ssh 斷線、SessionEnd 沒送到，同一格又開一條到同一台：新的還沒回報前不准套舊的對話
     sessions.apply_hook("Stop", "/dev/ttys012", 4321, "", {"session_id": "s1"}, host="mani")
+    monkeypatch.setattr(sessions, "_scan_cache", (sessions.time.time() + 1, []))
     old = P(pid=20, tty="/dev/ttys012", config_dir="", cwd="", host="mani")
     rec = sessions._record_for(old)
     assert rec and rec["session_id"] == "s1"
     assert sessions._record_for(P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani")) == {}
     # 新的那條回報了：整筆重來、綁到新的 ssh
     sessions.apply_hook("SessionStart", "/dev/ttys012", 5555, "", {"session_id": "s2"}, host="mani")
+    monkeypatch.setattr(sessions, "_scan_cache", (sessions.time.time() + 1, []))
     assert sessions._record_for(P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani"))["session_id"] == "s2"
 
 
@@ -264,3 +266,37 @@ def test_ssh_launcher_quotes_remote_command(tmp_path):
     bad = subprocess.run([str(config.SSH_LAUNCHER), "mani", "mani; printf INJECTED; #", home, "/d"], env=env,
                          capture_output=True, text=True)
     assert bad.returncode == 2
+
+
+def test_stale_scan_does_not_bind_new_record_to_old_ssh(monkeypatch):
+    # 同格重開 ssh、新的 SessionStart 已到，但程序清單快取還是舊的那條：不准把新紀錄綁到舊 ssh
+    monkeypatch.setattr(sessions, "_scan_cache", (0.0, []))
+    sessions.apply_hook("SessionStart", "/dev/ttys012", 5555, "", {"session_id": "s2"}, host="mani")
+    old = P(pid=20, tty="/dev/ttys012", config_dir="", cwd="", host="mani")
+    assert sessions._record_for(old)["session_id"] == "s2"   # 先照舊給，但不綁
+    monkeypatch.setattr(sessions, "_scan_cache", (sessions.time.time() + 1, []))
+    new = P(pid=99, tty="/dev/ttys012", config_dir="", cwd="", host="mani")
+    assert sessions._record_for(new)["session_id"] == "s2"
+    assert sessions._record_for(old) == {}
+
+
+def test_install_remote_quotes_home(tmp_path):
+    import os
+    import subprocess
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log = tmp_path / "cmds"
+    (bin_ / "ssh").write_text(f"#!/bin/bash\ncat > /dev/null\nprintf '%s\\n' \"${{@: -1}}\" >> {log}\n")
+    (bin_ / "ssh").chmod(0o755)
+    hf = tmp_path / "h.json"
+    home = "/Users/m/b h/$(printf EXECUTED)"
+    hf.write_text(json.dumps({"mani": {"ssh": "mani", "home": home, "projects": "/p"}}))
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SESSION_REMOTE_HOSTS": str(hf)}
+    root = config.SSH_LAUNCHER.parents[1]
+    subprocess.run(["bash", "tools/install_remote.sh", "mani"], cwd=root, env=env, check=True, capture_output=True)
+    dest = f"{home}/Projects/session-remote/hooks"
+    cmds = log.read_text().splitlines()
+    assert shlex.split(cmds[0]) == ["mkdir", "-p", dest]
+    assert shlex.split(cmds[1]) == ["cat", ">", f"{dest}/report.mjs"]
+    for c in cmds:
+        assert "$(" not in c.replace("\\$(", "")
