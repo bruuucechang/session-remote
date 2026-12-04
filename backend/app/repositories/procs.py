@@ -16,11 +16,14 @@ class ClaudeProc:
     config_dir: str   # 空字串＝預設 ~/.claude
     cwd: str
     job: str = ""     # `claude attach <工作編號>`：這個分頁只是接上背景 session 的畫面，真的 claude 在別的 tty
+    host: str = ""    # 不是空的＝分頁上是 ssh、claude 跑在那台（D6e1）；pid 是 ssh 的
 
 
 def _run(args: list[str]) -> str:
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=5).stdout
+        # errors="replace"：別的程序的參數可能不是合法 UTF-8（例如 printf %q 拆開的中文），整份解碼失敗會變成空字串，
+        # 等於所有程序都看不到（2026-12-05 實測：ssh 分頁與 claude attach 一起消失）
+        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=5).stdout
     except Exception:
         return ""
 
@@ -42,16 +45,33 @@ def _config_dir(pid: int) -> str:
 _ATTACH = re.compile(r"(?:^|/)claude\s+attach\s+([0-9A-Za-z_-]+)")
 
 
-def _attach_jobs() -> dict[int, str]:
-    """pid → 工作編號：哪些 claude 是 `claude attach <編號>`（背景 session 接到看得見的分頁上）。"""
-    jobs = {}
+# hooks/ssh-claude.sh 開的 ssh：遠端指令裡帶著 SESSION_REMOTE_HOST 與開場腳本後面的工作目錄
+_REMOTE_HOST = re.compile(r"\bSESSION_REMOTE_HOST=(\S+)")
+_REMOTE_DIR = re.compile(r"/remote-claude\.sh\s+(\S+)")
+
+
+def _all_args() -> dict[int, str]:
+    args = {}
     for line in _run(["ps", "-axwwo", "pid=,args="]).splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) == 2 and parts[0].isdigit():
-            m = _ATTACH.search(parts[1].split(" --", 1)[0])
-            if m:
-                jobs[int(parts[0])] = m.group(1)
-    return jobs
+            args[int(parts[0])] = parts[1]
+    return args
+
+
+def _attach_job(args: str) -> str:
+    """`claude attach <編號>`（背景 session 接到看得見的分頁上）的工作編號。"""
+    m = _ATTACH.search(args.split(" --", 1)[0])
+    return m.group(1) if m else ""
+
+
+def _remote(args: str) -> tuple[str, str] | None:
+    """(機器名, 那台的工作目錄)；不是 ssh-claude.sh 開的 ssh 回 None。"""
+    m = _REMOTE_HOST.search(args)
+    if not m:
+        return None
+    d = _REMOTE_DIR.search(args)
+    return m.group(1), (d.group(1) if d else "")
 
 
 def job_session_ids(job: str, config_dir: str) -> set[str]:
@@ -70,7 +90,7 @@ def job_session_ids(job: str, config_dir: str) -> set[str]:
 
 def list_claude() -> list[ClaudeProc]:
     out = _run(["ps", "-axo", "pid=,tty=,comm="])
-    jobs = _attach_jobs()
+    args = _all_args()
     procs = []
     for line in out.splitlines():
         parts = line.split(None, 2)
@@ -78,11 +98,17 @@ def list_claude() -> list[ClaudeProc]:
             continue
         # 背景 session 會把程序名改成「claude bg-spare」之類：看第一個字
         comm = parts[2].strip().split(" ", 1)[0]
+        pid = int(parts[0])
+        tty = "/dev/" + parts[1]
+        if comm in ("ssh", "/usr/bin/ssh"):
+            remote = _remote(args.get(pid, ""))
+            if remote:
+                procs.append(ClaudeProc(pid=pid, tty=tty, config_dir="", cwd=remote[1], host=remote[0]))
+            continue
         if comm != "claude" and not comm.endswith("/claude"):
             continue
-        pid = int(parts[0])
-        procs.append(ClaudeProc(pid=pid, tty="/dev/" + parts[1], config_dir=_config_dir(pid), cwd=_cwd(pid),
-                                job=jobs.get(pid, "")))
+        procs.append(ClaudeProc(pid=pid, tty=tty, config_dir=_config_dir(pid), cwd=_cwd(pid),
+                                job=_attach_job(args.get(pid, ""))))
     return procs
 
 

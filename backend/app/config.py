@@ -46,6 +46,11 @@ QUOTA_FILE = Path(os.environ.get("QUOTA_FILE", str(HOME / "Library/Application S
 CONTEXT_DIR = Path(os.environ.get("CONTEXT_DIR", str(HOME / ".claude/state/context")))
 UPLOAD_DIR = DATA_DIR / "uploads"
 
+# 別台機器（D6e1）：Air 的分頁裡跑 `ssh -t <別台>` 開的 Claude。格式見 hosts.example.json；檔案不在＝只有本機
+HOSTS_FILE = Path(os.environ.get("SESSION_REMOTE_HOSTS", str(DATA_DIR / "hosts.json")))
+# 分頁裡跑的 ssh 開場（帶這格 tty 與反向通道去別台）
+SSH_LAUNCHER = Path(__file__).resolve().parents[2] / "hooks" / "ssh-claude.sh"
+
 # UI 測試用的假資料模式：指向 scenario.json 時 iTerm2 與程序掃描換成替身（repositories/fake.py）
 FAKE = os.environ.get("SR_FAKE", "")
 

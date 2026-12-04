@@ -39,6 +39,17 @@ ccmove                            # 搬家指令（symlink 在 ~/.local/bin）�
 開發時要直接跑：先 `launchctl bootout gui/$(id -u)/com.bruce.session-remote`，再 `./run.sh`
 （預設 --reload；`RELOAD= ./run.sh` 關掉）。埠位由 `proj new` 分配，**不要自己改**。
 
+**別台機器的 session**（D6e1，2026-12-05；office 的 Discord 開串借 mani 的記憶體）：分頁開在這台的 MyTerm，裡面跑
+`hooks/ssh-claude.sh` → `ssh -t <別台>` → 那台的 `hooks/remote-claude.sh` → claude。
+- 機器清單 `backend/data/hosts.json`（不進版控，格式見 `hosts.example.json`；`SESSION_REMOTE_HOSTS` 可改）。那台先跑 `tools/install_remote.sh <名字>`（放 report.mjs 與開場腳本，改了要重跑）。
+- 回報：那台的 hook 經 ssh 反向通道（那台的 `127.0.0.1:25000＋這格 tty 編號`）打回這台，帶這格的 tty（`SESSION_REMOTE_TTY`）與 `host`。
+  tailnet 直連這台 5391 不通（mani → Air 逾時，2026-12-05 實測），所以走通道；通道這一端在本機，`/hook` 照樣只收本機。
+- 認格子：`procs.list_claude` 認 ps 參數帶 `SESSION_REMOTE_HOST=` 的 ssh；紀錄照 `host` 對（pid 是那台的）。對話紀錄經 ssh（ControlMaster `/tmp/sr-ssh-%C`）增量讀，同一檔 2 秒內只問一次。
+- 列表多 `host`（本機是 `local`）；`POST /api/sessions` 帶 `host` 開在那台（`--resume` 要帶原本那台）；`GET /api/options` 的 `hosts` 列可選的。
+- 不做：那台 session 的背景任務、context 數字（檔在那台）。帳號用那台環境自己的登入（`<home>/.claude-token`）。
+- 實測重跑：另開一個實例 `SESSION_REMOTE_TOKEN=t API_PORT=5399 SESSION_REMOTE_DATA=<暫存> backend/.venv/bin/python -m uvicorn app.main:app --port 5399`，
+  `POST /api/sessions {"host":"mani",…}` 開一格 → `GET /api/sessions` 看 host／status／last_text → reply → close → 帶 resume 再開。
+
 ## 分層規則（改程式之前先讀）
 
 這個專案是三層的。**每一層只准往下叫，不准往上、不准跳層。**
@@ -78,6 +89,8 @@ backend/app/repositories/    ← 唯一碰外面的地方（iTerm2、ps、紀錄
 - **iTerm2 第一次啟動卡在「No valid UNIX locale」對話框**（系統語系 en_TW 不是合法 UNIX locale），
   卡著時 AppleScript 全部逾時。已把預設設定檔的「Set locale variables automatically」關掉。
 - **被 Esc 中斷時不會觸發 Stop hook**，`actions.interrupt` 自己把狀態改成待命。
+- **`ps` 的輸出可能有不合法的 UTF-8**（別的程序參數裡被拆開的中文）：`procs._run` 要 `errors="replace"`，
+  不然整份解碼失敗回空字串、所有程序都看不到（2026-12-05 實測，ssh 分頁與 `claude attach` 一起消失）。
 - **輸入框不要用 `TextField(axis: .vertical)`**：超過 lineLimit 之後不會捲到游標，打多行時新字掉到框外看不到。
   改用 `ios/Sources/Composer.swift`（包 UITextView＋量高度，長到上限就框內捲動，要 `.clipped()`）。
 - **送出要當下就清空輸入框**：以前等 `api.reply` 回來（1～2 秒）才清，使用者看到上一句一直掛著（2026-11-18）。
