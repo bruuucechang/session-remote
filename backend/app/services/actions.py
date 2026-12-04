@@ -5,6 +5,7 @@
 """
 
 import os
+import re
 import shlex
 import signal
 import time
@@ -187,7 +188,7 @@ def interrupt(session_id: str) -> None:
     sessions.mark_idle(proc.tty)
 
 
-def new_session(directory: str, account_id: str, prompt: str = "") -> str:
+def new_session(directory: str, account_id: str, prompt: str = "", resume: str = "") -> str:
     root = os.path.realpath(config.PROJECTS_ROOT)
     target = os.path.realpath(directory)
     if not (target == root or target.startswith(root + os.sep)) or not os.path.isdir(target):
@@ -202,6 +203,12 @@ def new_session(directory: str, account_id: str, prompt: str = "") -> str:
         run = "env -u CLAUDE_CONFIG_DIR claude"
     else:
         run = f"CLAUDE_CONFIG_DIR={shlex.quote(cfg)} claude"
+    resume = resume.strip()
+    if resume:
+        # 接回收掉的 session（office 的 Discord 討論串，D6c）：只收 session id 的字元，不讓它變成別的參數
+        if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", resume):
+            raise BadRequest("resume 不是 session id")
+        run += " --resume " + resume
     prompt = prompt.strip()
     if prompt:
         # 第一句話當成 claude 的參數：開起來就直接開工（互動模式，之後照常能接著聊）
