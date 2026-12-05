@@ -14,37 +14,39 @@
 <!-- /readme:recent -->
 
 ## 這是什麼
-<!-- readme:about 2026-12-03 -->
-用 iPhone 查看並操作 Mac 上 iTerm2 裡的 Claude Code 工作階段。
+<!-- readme:about 2026-12-06 -->
+用 iPhone 查看並操作 Mac 上的 Claude Code 工作階段。
 
-session-remote 適合離開電腦時仍想掌握工作進度的人。它能把兩個帳號的工作階段合在同一個列表，讓你閱讀對話、回答選項題和權限提示、輸入文字、中斷工作或開啟新工作階段。
+session-remote 適合離開電腦時仍想掌握工作進度的人。它把兩個帳號的工作階段放在同一份列表中，讓你閱讀對話、回答選項題和權限提示、輸入文字、中斷工作，或開啟新的工作階段。
 
-App 也會顯示背景工作、額度與 context 使用比例，並透過小工具、鎖定畫面和動態島呈現狀態。設定推播後，等待回答時可收到通知；完工通知可自行開啟。尚未配對時，也能用展示模式體驗介面。
+App 可以顯示背景工作、額度和 context 使用比例，也提供小工具、鎖定畫面與動態島。設定推播後，等待回答時可收到通知；完工通知可以自行開啟。還沒配對時，可以先用展示模式體驗介面。
 
-Mac 服務與手機 app 已上線，主要操作流程已在 iPhone 上驗證；TestFlight 公開發布仍在準備中。Mac 必須保持喚醒並開啟 Tailscale。目前另有待查疑慮：送出文字時，若其他分頁剛好關閉，文字可能送到錯誤分頁。
+Mac 服務與手機 app 已上線，主要操作流程已在 iPhone 上驗證；TestFlight 公開發布仍在準備中。也支援辨識其他電腦上的工作階段、查看對話及在原機繼續工作。Mac 需要保持喚醒並開啟 Tailscale。目前有一項待查疑慮：送出文字時，若其他分頁剛好關閉，文字可能送到錯誤分頁。
 <!-- /readme:about -->
 
 ## 架構
-<!-- readme:arch 2026-12-03 -->
-iPhone 上的 SwiftUI app 負責顯示工作階段、對話和操作畫面，透過 API 與 Mac 服務交換資料。小工具使用共用的連線設定，自行取得工作階段清單；展示模式則使用 app 內建的假資料。
+<!-- readme:arch 2026-12-06 -->
+iPhone 上的 SwiftUI app 負責顯示工作階段、對話和操作畫面，透過 API 向 Mac 服務取得資料或送出操作。小工具使用共用的連線設定自行取得列表；展示模式則使用 app 內建的假資料。
 
-Mac 上的 FastAPI 服務接收手機請求，交由服務層處理狀態、操作與通知，再由資料存取層讀取檔案、查詢程序、控制終端機或傳送推播。Claude Code 的 hook 會回報工作階段事件，對話內容則直接讀取既有紀錄。
+Mac 上的 FastAPI 服務接收手機請求，交由服務層整理工作階段狀態、處理操作與通知，再透過資料存取程式查詢程序、讀取檔案或控制終端機。Claude Code 的 hook 回報工作階段事件，對話內容直接讀取既有紀錄。
 
-手機透過 Tailscale 連線並使用通行碼；服務也會透過事件串流通知手機重新取得資料。推播經由 Apple 推播服務送出。專案沒有資料庫或網頁前端，狀態與設定儲存在 Mac 上的 JSON 檔案中。
+手機透過 Tailscale 連線並使用通行碼；狀態改變時，服務透過事件串流通知手機更新。設定推播後，通知與即時狀態更新經 Apple 推播服務送出。其他電腦上的工作階段透過 SSH 連接，對話留在原機。專案沒有資料庫或網頁前端，持久化資料以 JSON 檔案儲存。
 
 ```mermaid
 flowchart TD
-    Claude["iTerm2 裡的 Claude Code"] -->|工作階段事件| Hook["hooks/report.mjs"]
-    Hook -->|HTTP POST /hook 事件| Server["Mac 上的 FastAPI 服務"]
-    App["iPhone app"] -->|Tailscale API 請求與通行碼| Server
+    App["iPhone app"] -->|API 請求與通行碼| Server["Mac 上的 FastAPI 服務"]
     Server -->|工作階段資料與事件串流| App
     Widget["iPhone 小工具"] -->|API 請求與通行碼| Server
     Server -->|工作階段清單| Widget
-    Server -->|AppleScript 送字與控制分頁| Claude
+    Claude["終端機裡的 Claude Code"] -->|工作階段事件| Hook["hooks/report.mjs"]
+    Hook -->|HTTP POST /hook 事件| Server
+    Server -->|AppleScript 文字與按鍵| Claude
     Claude -->|分頁資訊與終端機畫面| Server
-    Files["Mac 上的對話、額度與 context 檔案"] -->|JSONL 對話與 JSON 狀態| Server
+    Files["本機對話、額度與 context 檔案"] -->|JSONL 對話與 JSON 狀態| Server
     Server -->|工作階段與裝置資料| State["Mac 上的 JSON 狀態檔"]
     State -->|已儲存的狀態與裝置資料| Server
+    Server -->|SSH 對話讀取與照片上傳| Remote["其他電腦上的 Claude Code"]
+    Remote -->|SSH 對話紀錄與反向通道事件| Server
     Server -->|通知與即時狀態更新| APNs["Apple 推播服務"]
     APNs -->|通知與即時狀態更新| App
 ```
@@ -54,14 +56,12 @@ flowchart TD
 ```mermaid
 flowchart TD
     Entry["ios/Sources/SessionRemoteApp.swift"] -->|建立 app 狀態| Store["ios/Sources/Store.swift"]
-    List["ios/Sources/SessionListView.swift"] -->|讀取清單狀態| Store
-    List -->|選項與工作階段操作| API["ios/Sources/API.swift"]
-    Detail["ios/Sources/SessionDetailView.swift"] -->|對話查詢與回覆| API
-    Store -->|清單請求與事件串流| API
-    Store -->|儲存網址與通行碼| Shared["ios/Shared/SharedConfig.swift"]
-    Widget["ios/Widgets/SessionWidgets.swift"] -->|讀取共用連線設定| Shared
-    Widget -->|取得工作階段清單| API
+    List["ios/Sources/SessionListView.swift"] -->|讀取列表狀態| Store
+    Store -->|列表請求與事件串流| API["ios/Sources/API.swift"]
+    Store -->|網址與通行碼| Shared["ios/Shared/SharedConfig.swift"]
     Store -->|工作階段狀態| Live["ios/Sources/LiveActivityController.swift"]
+    Widget["ios/Widgets/SessionWidgets.swift"] -->|讀取共用連線設定| Shared
+    Widget -->|工作階段清單請求| API
     API -->|展示模式請求| Demo["ios/Sources/DemoBackend.swift"]
 ```
 
@@ -69,21 +69,21 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Main["backend/app/main.py"] -->|掛載 API 路由| API["backend/app/routers/api.py"]
-    Main -->|掛載事件回報路由| Hook["backend/app/routers/hook.py"]
+    Main["backend/app/main.py"] -->|掛載手機 API| API["backend/app/routers/api.py"]
+    Main -->|掛載事件回報入口| Hook["backend/app/routers/hook.py"]
     Hook -->|工作階段事件| Sessions["backend/app/services/sessions.py"]
-    API -->|清單與對話查詢| Sessions
+    API -->|列表與對話查詢| Sessions
     API -->|回覆與操作請求| Actions["backend/app/services/actions.py"]
     API -->|事件串流版本| Events["backend/app/services/events.py"]
-    API -->|額度查詢| Quota["backend/app/services/quota.py"]
-    Actions -->|送字與控制分頁| Terminal["backend/app/repositories/iterm.py"]
-    Sessions -->|查詢分頁與畫面| Terminal
+    Sessions -->|狀態變更| Events
+    Sessions -->|查詢分頁與畫面| Terminal["backend/app/repositories/iterm.py"]
+    Actions -->|送字與控制分頁| Terminal
     Sessions -->|讀取對話紀錄| Transcripts["backend/app/repositories/transcripts.py"]
     Sessions -->|查詢 Claude 與背景程序| Procs["backend/app/repositories/procs.py"]
-    Sessions -->|狀態變更通知| Events
-    Sessions -->|推播請求| Notify["backend/app/services/notify.py"]
+    Sessions -->|狀態變更通知| Notify["backend/app/services/notify.py"]
     Notify -->|推播內容| APNs["backend/app/repositories/apns.py"]
-    Quota -->|讀取額度快照| QuotaRepo["backend/app/repositories/quota.py"]
+    Transcripts -->|遠端對話讀取| Hosts["backend/app/repositories/hosts.py"]
+    Actions -->|遠端照片上傳| Hosts
 ```
 
 | 資料夾 | 放什麼 |
@@ -92,7 +92,7 @@ flowchart TD
 | `backend/tests` | 後端測試、終端機畫面範例與介面測試資料 |
 | `docs` | 規格、筆記與舊版說明 |
 | `docs/worklog` | 按日期記錄的工作日誌 |
-| `hooks` | Claude Code 狀態回報程式 |
+| `hooks` | Claude Code 狀態回報與遠端啟動程式 |
 | `ios/Sources` | iPhone app 畫面、狀態與 API 程式 |
 | `ios/Shared` | app 與小工具共用的設定和畫面 |
 | `ios/Widgets` | 小工具與即時狀態 |
@@ -125,7 +125,7 @@ flowchart TD
 預設只認 `~/.claude` 一個設定目錄；Mac 要保持喚醒。
 
 ## 怎麼跑
-<!-- readme:run 2026-12-03 -->
+<!-- readme:run 2026-12-06 -->
 需要一台安裝 iTerm2、Tailscale、Node.js 和 Python 3.10 以上版本的 Mac，並在 iTerm2 中執行 Claude Code。iPhone 也需要安裝 Tailscale，並登入同一個帳號。
 
 公開安裝流程可先預覽變更，再安裝後端、設定常駐服務並產生配對 QR code：
