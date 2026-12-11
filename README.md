@@ -4,13 +4,13 @@
 
 ## 最近更新
 <!-- readme:recent 自動產生，不要手改 -->
+- [2026-12-11](docs/worklog/2026-12-11.md)：docs(readme): 更新最近更新
 - [2026-12-10](docs/worklog/2026-12-10.md)：docs(readme): 更新最近更新
 - [2026-12-09](docs/worklog/2026-12-09.md)：docs(readme): 更新最近更新
 - [2026-12-08](docs/worklog/2026-12-08.md)：docs(readme): 更新最近更新
 - [2026-12-07](docs/worklog/2026-12-07.md)：docs(readme): 更新最近更新
 - [2026-12-06](docs/worklog/2026-12-06.md)：docs(readme): 更新最近更新；docs(readme): 重寫說明與架構
 - [2026-12-05](docs/worklog/2026-12-05.md)：支援在列表中辨識開在其他電腦上的工作階段，並顯示所屬機器；可以指定機器開啟工作階段，繼續先前的對話時也會回到原本的機器
-- [2026-12-04](docs/worklog/2026-12-04.md)：docs(readme): 更新最近更新；feat: 開新 session 可帶 resume（接回收掉的 Claude session）
 <!-- /readme:recent -->
 
 ## 這是什麼
