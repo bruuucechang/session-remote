@@ -80,7 +80,7 @@ def _osa(script: str, *args: str, retry: bool = True, app: "_App | None" = None)
             return r.stdout.rstrip("\n")
         stale = "(-1719)" in r.stderr or "(-1728)" in r.stderr
         if not stale or attempt == 2 or not retry:
-            raise ItermError(r.stderr.strip() or "osascript 失敗", maybe=not (stale or NO_TAB in r.stderr))
+            raise ItermError(r.stderr.strip() or "osascript 失敗", maybe=not (stale or NO_TAB in r.stderr or CHANGED in r.stderr))
         time.sleep(0.2)
 
 
@@ -148,6 +148,23 @@ end run
 def write(session_id: str, text: str) -> None:
     """原樣送字，不加換行。"""
     _osa(_FIND % 'tell s to write text (item 2 of argv) newline NO\n            return ""', session_id, text)
+
+
+CHANGED = "畫面已經換了"
+
+
+def write_if(session_id: str, text: str, expect: str) -> None:
+    """畫面上還有 expect 這一段才送 text：核對與送出在同一次腳本裡，中間只差幾毫秒。沒有就丟 ItermError(CHANGED)，確定沒送。
+
+    expect 是 contents() 拿到的原文的一段（換行是 LF，2026-12-24 實測）。
+    """
+    body = f'''set seen to contents of s
+            considering case
+              if seen does not contain (item 3 of argv) then error "{CHANGED}"
+            end considering
+            tell s to write text (item 2 of argv) newline NO
+            return ""'''
+    _osa(_FIND % body, session_id, text, expect)
 
 
 def write_ascii(session_id: str, code: int) -> None:
@@ -232,6 +249,7 @@ if config.FAKE:
     is_running = _fake.is_running  # noqa: F811
     list_sessions = _fake.list_sessions  # noqa: F811
     write = _fake.write  # noqa: F811
+    write_if = _fake.write_if  # noqa: F811
     write_ascii = _fake.write_ascii  # noqa: F811
     write_seq = _fake.write_seq  # noqa: F811
     close = _fake.close  # noqa: F811

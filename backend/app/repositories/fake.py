@@ -140,6 +140,13 @@ def write(session_id: str, text: str) -> None:
     _add({"op": "write", "id": session_id, "text": text})
 
 
+def write_if(session_id: str, text: str, expect: str) -> None:
+    from .iterm import CHANGED, ItermError
+    if expect not in contents(session_id):
+        raise ItermError(CHANGED)
+    write(session_id, text)
+
+
 def write_ascii(session_id: str, code: int) -> None:
     _need(session_id)
     _add({"op": "ascii", "id": session_id, "code": code})

@@ -29,7 +29,7 @@ def _append(c: dict, data: bytes, size: int) -> None:
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if d.get("type") in KEEP:
+        if d.get("type") in KEEP or d.get("subtype") == "local_command":
             c["entries"].append(d)
 
 

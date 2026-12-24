@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import hmac
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -11,7 +12,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..repositories import iterm
-from ..services import actions, events, notify, quota, sessions
+from ..services import actions, answers, events, notify, quota, sessions
 
 
 def require_token(authorization: str = Header(default=""), token: str = Query(default="")):
@@ -61,6 +62,35 @@ class Reply(BaseModel):
 def reply(sid: str, body: Reply):
     _do(actions.reply, sid, body.text)
     return {"ok": True}
+
+
+class Pick(BaseModel):
+    labels: list[str] = []
+    other: str = ""
+
+
+class Answer(BaseModel):
+    ask_id: str
+    kind: Literal["text", "choice", "permission"]
+    text: str = ""
+    picks: list[Pick] = []
+    label: str = ""
+    fingerprint: str = ""
+
+
+@router.get("/claude/{claude_session}/prompt")
+def claude_prompt(claude_session: str):
+    """畫面上正在問的那一塊（權限提示的選項只有畫面上有）與它的指紋。"""
+    return _do(answers.look, claude_session)
+
+
+@router.post("/claude/{claude_session}/answer")
+def claude_answer(claude_session: str, body: Answer):
+    """核對後才送。409＝確定沒送出；200 的 result 是 delivered（紀錄裡看到了）或 unknown（不確定，不要自動重送）。"""
+    try:
+        return _do(answers.answer, claude_session, body.model_dump())
+    except answers.NotSent as e:
+        raise HTTPException(409, str(e))
 
 
 class Key(BaseModel):

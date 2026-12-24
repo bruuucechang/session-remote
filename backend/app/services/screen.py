@@ -16,7 +16,15 @@ import re
 
 _OPT = re.compile(r"^\s*(❯\s*)?(\d{1,2})\.\s+(.+?)\s*$")
 # 計畫模式的核准畫面（Yes／Tell Claude what to change）沒有 Esc to cancel，靠「Would you like to proceed?」認
-_FOOTER = ("Enter to select", "Esc to cancel", "Enter to confirm", "Do you want to", "Would you like to proceed?")
+# 頁尾的大小寫換過（v2.1.307「Enter to select」、v2.1.358「enter to select」），一律轉小寫比
+_FOOTER = ("enter to select", "esc to cancel", "enter to confirm", "do you want to", "would you like to proceed?")
+
+
+def _is_footer(line: str) -> bool:
+    low = line.lower()
+    return any(f in low for f in _FOOTER)
+
+
 # 按了會變成可以打字的那一項：選項題的 Type something、計畫核准的「Tell Claude what to change」、
 # 權限提示的「No, and tell Claude what to do differently」
 TYPE_SOMETHING = ("Type something", "Tell Claude what to change", "No, and tell Claude")
@@ -28,6 +36,27 @@ _SUBMIT = re.compile(r"^\s*(❯\s*)?(Submit|Next)\s*$")
 # 一次問好幾題、答完最後一題後的確認頁（「1. Submit answers / 2. Cancel」）沒有頁尾，
 # 要靠這一行認（2026-10-22 實測 v2.1.306）
 _REVIEW = ("Ready to submit your answers?", "Review your answers")
+
+
+_REVIEW_ITEM = re.compile(r"^  (\S.*?):  (\S.*)$")
+
+
+def _review_compact(window: list[str]) -> list[dict] | None:
+    """v2.1.358 的確認頁：只剩「  顏色:  綠」這種行，加上 Submit answers／Cancel 兩個選項與頁尾。question 是題目的短標籤。"""
+    opts = [i for i, l in enumerate(window) if _OPT.match(l)][-2:]
+    if [_OPT.match(window[i]).group(3) for i in opts] != ["Submit answers", "Cancel"] or not any(_is_footer(l) for l in window[opts[1]:]):
+        return None
+    top = next((i for i in range(opts[0] - 1, -1, -1) if window[i].strip().startswith("─")), None)
+    if top is None:
+        return None
+    items: list[dict] = []
+    for l in window[top + 1:opts[0]]:
+        m = _REVIEW_ITEM.match(l)
+        if m:
+            items.append({"question": m.group(1), "answer": m.group(2).strip()})
+        elif items:
+            items[-1]["answer"] += " " + l.strip()   # 太長被換行
+    return items or None
 
 
 def _review(window: list[str]) -> list[dict] | None:
@@ -74,7 +103,7 @@ def _unnumbered(window: list[str]) -> tuple[list[dict], str | None]:
 
     這種只能用方向鍵移過去再按 Enter，所以 key 寫成 pick:<第幾項>，由 actions 換算成按鍵。
     """
-    end = next((i for i in range(len(window) - 1, -1, -1) if any(f in window[i] for f in _FOOTER)), None)
+    end = next((i for i in range(len(window) - 1, -1, -1) if _is_footer(window[i])), None)
     if end is None:
         return [], None
     block = []
@@ -94,10 +123,10 @@ def _unnumbered(window: list[str]) -> tuple[list[dict], str | None]:
 def parse_prompt(text: str) -> dict | None:
     lines = [l.rstrip() for l in text.splitlines() if l.strip()]
     window = lines[-30:]
-    review = _review(window)
+    review = _review(window) or _review_compact(window)
     # 數最後幾行之前先拿掉分隔線（session 名稱那條、計畫內文的框線），選項多一兩個時頁尾才不會被擠出去
     bottom = [l for l in window if not l.strip().startswith(("─", "╌", "▔"))][-10:]
-    if review is None and not any(any(f in l for f in _FOOTER) for l in bottom):
+    if review is None and not any(_is_footer(l) for l in bottom):
         return None
     options = []
     selected = None
@@ -146,3 +175,61 @@ def parse_prompt(text: str) -> dict | None:
         out["submit_key"] = "submit"
         out["submit_after"] = submit_after
     return out
+
+
+# ---------------------------------------------------------------- 核對用：畫面上「那一塊」的原文
+
+_RULE = re.compile(r"^\s*─{10,}")            # 橫線；右邊可以帶 session 名稱
+_PLAIN_RULE = re.compile(r"^\s*─{10,}\s*$")
+
+
+def squash(text: str) -> str:
+    """拿掉所有空白：畫面會照寬度換行、補空格，比對只看字。"""
+    return re.sub(r"\s+", "", text)
+
+
+def menu_block(text: str) -> str | None:
+    """正在問的那一塊（從上面那條橫線到頁尾）的原文，是 text 裡連續的一段；沒有開著選單回 None。"""
+    if not parse_prompt(text):
+        return None
+    lines = text.split("\n")
+    opts = [i for i, l in enumerate(lines) if _OPT.match(l.rstrip()) or l.lstrip().startswith("❯")]
+    if not opts:
+        return None
+    last = opts[-1]
+    # 選項後面到頁尾：遇到下一條橫線就停（底下是 session 名稱、狀態列，會一直變）
+    end = next((i for i in range(last + 1, len(lines)) if _RULE.match(lines[i])), len(lines))
+    while end > last + 1 and not lines[end - 1].strip():
+        end -= 1
+    top = next((i for i in range(last, -1, -1) if _RULE.match(lines[i])), None)
+    # 舊版單選題在「Chat about this」上面還有一條橫線：那條底下不是從 1 開始，再往上找
+    while top is not None and not any((m := _OPT.match(l.rstrip())) and m.group(2) == "1" or l.lstrip().startswith("❯")
+                                      and not m for l in lines[top + 1:last + 1]):
+        top = next((i for i in range(top - 1, -1, -1) if _RULE.match(lines[i])), None)
+    return "\n".join(lines[0 if top is None else top:end])
+
+
+def input_box(text: str) -> dict | None:
+    """Claude 的輸入框：{"raw": 框的原文（含上下橫線）, "text": 框裡的字, "mode": "❯" 或 "!", "clipped": 開頭捲掉了}。
+
+    灰色的建議字（Try "…"）在純文字裡跟真的草稿長得一樣，這裡分不出來，由 answers 用空格試。
+    """
+    lines = text.split("\n")
+    bottom = next((i for i in range(len(lines) - 1, -1, -1) if _PLAIN_RULE.match(lines[i])), None)
+    if bottom is None:
+        return None
+    top = next((i for i in range(bottom - 1, -1, -1) if _RULE.match(lines[i])), None)
+    if top is None or bottom == top + 1:
+        return None
+    body = lines[top + 1:bottom]
+    m = re.match(r"^\s?([❯!])(?:\s(.*))?$", body[0].rstrip())
+    if not m and not all(not l.strip() or l.startswith("  ") for l in body):
+        return None   # 兩條橫線中間是別的東西
+    inner = [m.group(2) or "", *body[1:]] if m else body
+    return {"raw": "\n".join(lines[top:bottom + 1]), "text": "\n".join(l.strip() for l in inner).strip(),
+            "mode": m.group(1) if m else "❯", "clipped": not m}
+
+
+def is_busy(text: str) -> bool:
+    """Claude 正在做事：輸入框底下的狀態列寫著 esc to interrupt。"""
+    return any("esc to interrupt" in l.lower() for l in tail(text, 6))

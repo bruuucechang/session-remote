@@ -425,6 +425,35 @@ def find(session_id: str) -> tuple[iterm.ItermSession, procs.ClaudeProc] | None:
     return None
 
 
+def locate(claude_session: str) -> dict | None:
+    """送字前的重新定位：跳過快取重掃，找出這個 Claude 對話現在在哪一格。
+
+    pids：這一格上要活著的程序（claude attach 的格子有兩個：分頁上的 attach 與真正的 claude），少一個就代表字會打進 shell。
+    只找本機的：別台的紀錄檔與程序這裡核對不到。
+    """
+    by_tty: dict[str, procs.ClaudeProc] = {}
+    for p in procs.list_claude():
+        if p.tty not in by_tty or p.pid < by_tty[p.tty].pid:
+            by_tty[p.tty] = p
+    for s in iterm.list_sessions():
+        tab = by_tty.get(s.tty)
+        if not tab:
+            continue
+        real = _attached(tab, by_tty)
+        with _lock:
+            rec = dict(_record_for(real))
+        if rec.get("session_id") == claude_session and not real.host:
+            return {"id": s.id, "tty": s.tty, "pids": {tab.pid, real.pid}, "path": rec.get("transcript_path"),
+                    "real_tty": real.tty}
+    return None
+
+
+def current_session(tty: str) -> str | None:
+    """這個 tty 上最近一次 hook 回報的 Claude 對話 id（/clear 會換）。"""
+    with _lock:
+        return (_state["sessions"].get(tty) or {}).get("session_id")
+
+
 def page(messages: list[dict], limit: int, after: str | None = None, before: str | None = None) -> dict:
     """手機只抓它還沒有的那一段（省行動網路）。
 
