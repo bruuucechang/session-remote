@@ -77,6 +77,10 @@ backend/app/repositories/    ← 唯一碰外面的地方（iTerm2、ps、紀錄
 
 - **AppleScript 在 `tell application "iTerm2"` 裡，`tab` 是「分頁」類別不是 tab 字元**——
   拿來當分隔符號會讓整個列表變空、不報錯。先在 tell 外面 `set sep to (ASCII character 9)`。
+- **AppleScript 的 `repeat with s in sessions of t` 不准拿來送字**：`s` 是「第幾個視窗的第幾個分頁」，每次用都重新定位，
+  比對完 id 到送字之間分頁關掉或視窗換前後順序，字就送進別格而且回報成功（2026-12-24 重現）。要先 `get sessions of tabs of windows`
+  拿到「session id X of tab n of window id W」再用，位置變了會報 -1728。取一格用 `item k of t`，`contents of r` 是那格的畫面文字。
+  回歸：`backend/.venv/bin/python tools/repro-misroute.py`（用官方 iTerm2 當場地，約 20 秒）。
 - **文字跟 Enter 要分兩次送、中間隔 ~0.35 秒**，一起送 Claude Code 會當成貼上，Enter 變換行。
 - **iTerm2 開新視窗／分頁會把自己拉到最前面**（它被隱藏時例外）。`iterm.new_tab` 會把原本在前面的 app 切回去。
   `current window` 在 iTerm2 被隱藏時是 missing value，要用 `first window`。

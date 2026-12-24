@@ -2,6 +2,8 @@
 
 import subprocess
 
+import pytest
+
 from app.repositories import iterm
 
 
@@ -56,3 +58,38 @@ def test_list_does_not_reselect_between_check_and_script(monkeypatch, tmp_path):
                         lambda args, **kw: (seen.append(args[2]), subprocess.CompletedProcess(args, 0, "", ""))[1])
     iterm.list_sessions()
     assert seen and 'tell application "iTerm2"' in seen[0]
+
+
+def _osascript(monkeypatch, results):
+    """osascript 依序回這些 (結束碼, stderr)；回傳實際叫了幾次。"""
+    calls = []
+
+    def run(args, **k):
+        calls.append(args)
+        rc, err = results[min(len(calls), len(results)) - 1]
+        return iterm.subprocess.CompletedProcess(args, rc, "", err)
+    monkeypatch.setattr(iterm.subprocess, "run", run)
+    monkeypatch.setattr(iterm.time, "sleep", lambda s: None)
+    return calls
+
+
+def test_moved_tab_is_found_again_not_sent_elsewhere(monkeypatch):
+    # 找到之後分頁換了位置：參照解不開（-1728）＝沒送，重找一次再送
+    calls = _osascript(monkeypatch, [(1, "Can’t get session id \"X\" of tab 2 of window id 9. (-1728)"), (0, "")])
+    iterm.write("X", "hi")
+    assert len(calls) == 2
+
+
+def test_error_says_whether_it_may_have_been_sent(monkeypatch):
+    for err, tries, maybe in [("找不到 iTerm2 分頁 X (-2700)", 1, False), ("Can’t get tab 2. (-1728)", 3, False),
+                              ("AppleEvent timed out. (-1712)", 1, True)]:
+        calls = _osascript(monkeypatch, [(1, err)])
+        with pytest.raises(iterm.ItermError) as e:
+            iterm.write("X", "hi")
+        assert (len(calls), e.value.maybe) == (tries, maybe), err
+
+
+def test_scripts_never_act_on_a_positional_loop_reference():
+    # `repeat with s in sessions of t` 的 s 每次用都重新照順序定位（實機回歸在 tools/repro-misroute.py）
+    for script in (iterm._LIST, iterm._FIND):
+        assert "in sessions of" not in script and "get sessions of tabs of windows" in script

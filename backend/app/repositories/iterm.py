@@ -21,7 +21,11 @@ BGRUN = Path.home() / ".claude/skills/home/claude/tools/bgrun"
 
 
 class ItermError(RuntimeError):
-    pass
+    """maybe：動作可能已經送到了（逾時、原因不明）；False＝確定沒做（分頁不見了、參照失效）。"""
+
+    def __init__(self, msg: str, maybe: bool = False):
+        super().__init__(msg)
+        self.maybe = maybe
 
 
 # 2026-11-29 起平常用自編版 MyTerm（~/Projects/iterm2-ime），官方 iTerm2 並存當備用；兩個的程式名、
@@ -43,7 +47,8 @@ _OFFICIAL = _App("iTerm2", "/Applications/iTerm.app/Contents/MacOS/iTerm2", "com
 
 def _pgrep(name: str) -> bool:
     # 用 call 不用 run：測試會換掉 subprocess.run 來數 osascript 的呼叫次數
-    return subprocess.call(["pgrep", "-x", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    # -a：連自己的祖先也算。從 MyTerm 的分頁裡跑時 MyTerm 就是祖先，預設不列、會誤判成沒在跑（2026-12-24 實測）
+    return subprocess.call(["pgrep", "-ax", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 
 
 def _app() -> _App:
@@ -60,8 +65,8 @@ class ItermSession:
 
 
 def _osa(script: str, *args: str, retry: bool = True, app: "_App | None" = None) -> str:
-    # 「Invalid index (-1719)」：逐一找分頁時剛好有別的分頁開或關，參照失效（2026-10-26 真機實測：按信任資料夾、
-    # 關分頁各撞到一次）。只有「先找、找到才動作、動作完就 return」的腳本（_FIND、_LIST）可以重試；
+    # 「Invalid index (-1719)」「Can’t get (-1728)」：找分頁時剛好有別的分頁開、關或換位置，參照失效（2026-10-26 真機實測：
+    # 按信任資料夾、關分頁各撞到一次）。參照解不開＝動作沒有做，重找一次是安全的。只有「先找、找到才動作、動作完就 return」的腳本（_FIND、_LIST）可以重試；
     # 開新分頁（_NEW）可能已經開了分頁或送了指令才出錯，重試會多開一個、指令再跑一次，所以 retry=False
     # 呼叫端已經挑過（例如剛確認它在跑）就沿用，不重挑：中間換了 app 會去叫一個沒開的、把它啟動起來
     script = script.replace('tell application "iTerm2"', f'tell application "{(app or _app()).name}"')
@@ -70,11 +75,12 @@ def _osa(script: str, *args: str, retry: bool = True, app: "_App | None" = None)
             r = subprocess.run(["osascript", "-e", script, *args], capture_output=True, text=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired as e:
             # 最常見的成因：iTerm2 卡在一個對話框上（第一次啟動的語系提示就是這樣）
-            raise ItermError("iTerm2 沒回應（可能卡在對話框）") from e
+            raise ItermError("iTerm2 沒回應（可能卡在對話框）", maybe=True) from e
         if r.returncode == 0:
             return r.stdout.rstrip("\n")
-        if "(-1719)" not in r.stderr or attempt == 2 or not retry:
-            raise ItermError(r.stderr.strip() or "osascript 失敗")
+        stale = "(-1719)" in r.stderr or "(-1728)" in r.stderr
+        if not stale or attempt == 2 or not retry:
+            raise ItermError(r.stderr.strip() or "osascript 失敗", maybe=not (stale or NO_TAB in r.stderr))
         time.sleep(0.2)
 
 
@@ -82,14 +88,19 @@ def is_running() -> bool:
     return _pgrep(_app().name)
 
 
+# 為什麼先 `get` 一份快照：`repeat with s in sessions of t` 的 s 是「第 i 個視窗的第 j 個分頁的第 k 格」，每次用都重新照順序定位。
+# 比對完 id 到送字之間，別的分頁關掉、目標自己關掉、或視窗換了前後順序，字就送進別格，而且回報成功（2026-12-24 三種都重現，
+# tools/repro-misroute.py）。`get` 出來的是「session id X of tab n of window id W」：位置變了就解不開、報 -1728，不會送錯。
+# 取出參照要用 `item k of t`：`contents of r` 在這裡是「那格的畫面文字」。
 # 注意：在 tell iTerm2 裡面 `tab` 是 iTerm2 的「分頁」類別，不是 tab 字元，所以先在外面存起來
 _LIST = '''
 set out to ""
 set sep to (ASCII character 9)
 tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
+  repeat with w in (get sessions of tabs of windows)
+    repeat with t in w
+      repeat with k from 1 to count of t
+        set s to item k of t
         set out to out & (id of s) & sep & (tty of s) & sep & (name of s) & linefeed
       end repeat
     end repeat
@@ -113,13 +124,15 @@ def list_sessions() -> list[ItermSession]:
     return sessions
 
 
+NO_TAB = "找不到 iTerm2 分頁"
 _FIND = '''
 on run argv
   set sid to item 1 of argv
   tell application "iTerm2"
-    repeat with w in windows
-      repeat with t in tabs of w
-        repeat with s in sessions of t
+    repeat with w in (get sessions of tabs of windows)
+      repeat with t in w
+        repeat with k from 1 to count of t
+          set s to item k of t
           if id of s is sid then
             %s
           end if
