@@ -372,3 +372,8 @@ def test_permission_unreadable_after_press_is_unknown(w, monkeypatch):
     seen = permission(w)
     blind_after(w, monkeypatch, "1")
     assert go("permission", "t1", label="Yes", fingerprint=seen["fingerprint"]) == "unknown"
+
+
+def test_choice_other_cursor_never_moves(w):
+    w.log, w.screen = [tool(questions=[ONE])], _scr("v358_ask")
+    refused(w, "游標沒有移到", ["3"], kind="choice", ask_id="t1", picks=[{"labels": [], "other": "粥"}])

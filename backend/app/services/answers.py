@@ -277,12 +277,12 @@ def _check_picks(questions: list[dict], picks: list[dict]) -> None:
             raise NotSent("每一題都要選" if n == 0 else "這一題只能選一個")
 
 
-def _type_other(pane: _Pane, hit: dict, q: dict, other: str, selected: bool) -> dict:
-    """在 Type something 那一行打字；回打完之後的畫面。selected：游標已經在那一行。"""
+def _type_other(pane: _Pane, hit: dict | None, q: dict, other: str) -> dict:
+    """在 Type something 那一行打字；回打完之後的畫面。hit：游標已經在那一行的畫面，沒移到是 None。"""
+    if not hit:
+        raise NotSent("游標沒有移到可以打字的那一行")
     key = hit["prompt"]["type_key"]
     on_row = lambda t, label: (h := _shape(t, q)) and h["prompt"]["selected"] == key and label(_typed(h)) and h
-    if not selected:
-        raise NotSent("游標沒有移到可以打字的那一行")
     if not screen.squash(_typed(hit)).startswith(screen.squash(screen.TYPE_SOMETHING[0])):
         raise NotSent("那一題的自訂答案已經有字了，請到分頁裡回")
     pane.send(other, hit["block"])
@@ -321,7 +321,7 @@ def _one(pane: _Pane, q: dict, pick: dict, nth: str) -> None:
         if hit["prompt"]["selected"] != key:
             pane.send(key, hit["block"])
             hit = pane.wait(lambda t: (h := _match(t, q)) and h["prompt"]["selected"] == key and h, STEP)
-        now = _type_other(pane, hit, q, other, bool(hit))
+        now = _type_other(pane, hit, q, other)
         pane.send(ENTER, now["block"])
         return
     # 複選：數字鍵只切換勾選、游標不動
@@ -351,7 +351,7 @@ def _one(pane: _Pane, q: dict, pick: dict, nth: str) -> None:
                 raise NotSent("游標沒有移到該去的那一行，沒有交出去")
         return h
     if other:
-        hit = _type_other(pane, move(hit, rows[-2]), q, other, True)
+        hit = _type_other(pane, move(hit, rows[-2]), q, other)
     elif any(o["key"] == rows[-2] and o.get("checked") for o in hit["prompt"]["options"]):
         raise NotSent("那一題的自訂答案已經勾著，請到分頁裡回")
     hit = move(hit, "submit")
