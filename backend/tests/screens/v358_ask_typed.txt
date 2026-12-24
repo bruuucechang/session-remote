@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   ~/Projects/.uitest-sandbox/v4b-tmux
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  1 more notice hidden (ctrl+o to expand)
+
+❯ 呼叫 AskUserQuestion 問一題：「先吃哪個？」header「先後」選項 飯、麵。然後只回 OK。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 先後
+
+  先吃哪個？
+    1. 飯
+       先吃飯，之後再吃麵。
+    2. 麵
+       先吃麵，之後再吃飯。
+  ❯ 3. 都不要
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+───────────────────────────────────────────────────────────────────── .uitest-sandbox｜呼叫 AskUserQuestion… ─

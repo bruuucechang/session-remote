@@ -263,3 +263,25 @@ def test_permission_rule_prompt_v2_1_310():
     p = screen.parse_prompt(_scr("perm_rule"))
     assert [o["label"] for o in p["options"]] == ["Yes", "No"]
     assert p["selected"] == "1" and p["type_key"] is None
+
+
+# ---------------------------------------------------------------- v2.1.358：頁尾變小寫、確認頁換樣子（2026-12-24 真畫面）
+
+
+def test_v358_prompts():
+    p = screen.parse_prompt(_scr("v358_ask"))
+    assert [o["label"] for o in p["options"]] == ["飯", "麵", "Type something else"] and p["type_key"] == "3"
+    p = screen.parse_prompt(_scr("v358_multi"))
+    assert p["submit_key"] == "submit" and p["type_key"] == "4" and p["options"][0]["checked"] is False
+    assert screen.parse_prompt(_scr("v358_multi_on_next"))["selected"] == "submit"
+    p = screen.parse_prompt(_scr("v358_review"))
+    assert p["review"] == [{"question": "顏色", "answer": "綠"}, {"question": "水果", "answer": "蘋果, 芭樂"}]
+    assert [o["label"] for o in screen.parse_prompt(_scr("v358_perm"))["options"]] == ["Yes", "No"]
+
+
+def test_v358_input_box_and_busy():
+    assert screen.input_box(_scr("v358_box"))["text"] == "第一行 abc\n第二行 def"
+    assert screen.is_busy(_scr("v358_working")) and not screen.is_busy(_scr("v358_box"))
+    assert screen.menu_block(_scr("v358_box")) is None
+    block = screen.menu_block(_scr("v358_perm"))
+    assert block in _scr("v358_perm") and "touch" in block and "Do you want to proceed?" in block
