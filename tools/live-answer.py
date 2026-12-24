@@ -276,9 +276,26 @@ def setup():
     C["session"] = until(ready, "Claude 開好", 40)
 
 
+def servers():
+    """官方 iTerm2 的背景程序（MyTerm 的在別的資料夾，比對不到）。主程式關掉它也不會跟著走。"""
+    out = _run(["pgrep", "-f", f"^{Path.home()}/Library/Application Support/iTerm2/iTermServer-"], capture_output=True, text=True).stdout
+    return {int(p) for p in out.split()}
+
+
+def reap(pid):
+    """先收底下的分頁再收它自己。"""
+    for kid in _run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split():
+        reap(int(kid))
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        pass
+
+
 def main():
     if _run(["pgrep", "-ax", "iTerm2"], capture_output=True).returncode == 0:
         sys.exit("iTerm2 已經在跑（可能是使用者開的），不做")
+    before = servers()
     server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=int(PORT), log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     app = subprocess.Popen([str(iterm.BGRUN), iterm._OFFICIAL.exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -300,6 +317,8 @@ def main():
                 os.kill(p, 9)
             except ProcessLookupError:
                 pass
+        for p in servers() - before:   # 只收這次開出來的
+            reap(p)
     print(f"{sum(results)} 過、{len(results) - sum(results)} 紅")
     sys.exit(0 if results and all(results) else 1)
 
