@@ -368,9 +368,10 @@ def _answer_of(pick: dict, q: dict) -> set[str]:
 
 
 def _same_answer(given: str, want: set[str]) -> bool:
-    """「蘋果, 芭樂」跟選的一樣：長度也要對，多一項或少一項都不算。"""
-    got = screen.squash(given)
-    return all(w in got for w in want) and len(got) == sum(map(len, want)) + len(want) - 1
+    """「蘋果, 芭樂」剛好就是選的那幾項，順序不拘：一項一項整個吃掉，不能用包含判斷（「A」也包含在「AB」裡）。"""
+    def eat(rest: str, left: frozenset) -> bool:
+        return any(rest == w if len(left) == 1 else rest.startswith(w + ",") and eat(rest[len(w) + 1:], left - {w}) for w in left)
+    return eat(screen.squash(given), frozenset(want))
 
 
 def _choice(pane: _Pane, ask_id: str, picks: list[dict]) -> str:
@@ -416,8 +417,37 @@ def _open_menu(pane: _Pane) -> dict | None:
     return {"prompt": prompt, "block": block, "fingerprint": _fingerprint(block)} if prompt and block else None
 
 
+def _identity(use: dict) -> str | None:
+    """這個工具呼叫在權限提示上一定看得到的字：指令、檔名、網址。"""
+    inp = use.get("input") or {}
+    for k in ("command", "url", "query", "pattern"):
+        if inp.get(k):
+            return screen.squash(str(inp[k]))
+    path = inp.get("file_path") or inp.get("notebook_path") or inp.get("path")
+    return screen.squash(str(path).rstrip("/").rsplit("/", 1)[-1]) if path else None
+
+
+def _asking(entries: list[dict], block: str) -> str | None:
+    """畫面上這個權限提示是哪個工具呼叫的。只有一個還沒結果就是它；好幾個就看畫面上有誰的指令，分不出來回 None。"""
+    uses = [b for e in entries if e.get("type") == "assistant" for b in _content(e) if b.get("type") == "tool_use"]
+    got = {b.get("tool_use_id") for e in entries if e.get("type") == "user" for b in _content(e) if b.get("type") == "tool_result"}
+    uses = [u for u in uses if u.get("id") not in got]
+    if len(uses) <= 1:
+        return uses[0]["id"] if uses else None
+    names = [(_identity(u), u["id"]) for u in uses]
+    if not all(n for n, _ in names):
+        return None
+    shown = screen.squash(block)
+    hits = sorted(((len(n), i) for n, i in names if n in shown), reverse=True)
+    # 一個是另一個的開頭時兩個都對得上，畫面上的是長的那個；一樣長就分不出來
+    return hits[0][1] if hits and (len(hits) == 1 or hits[0][0] > hits[1][0]) else None
+
+
 def look(claude_session: str) -> dict:
-    """權限提示的選項只有畫面上有：把那一塊原文、選項與指紋交給前端，回答時要帶回同一個指紋。"""
+    """權限提示的選項只有畫面上有：把那一塊原文、選項與指紋交給前端，回答時要帶回同一個指紋。
+
+    ask_id 是畫面上這一題的工具呼叫；None＝同時有好幾個在等、認不出是哪個，要到分頁裡回。
+    """
     try:
         pane = _Pane(claude_session)
         hit = _open_menu(pane)
@@ -426,7 +456,7 @@ def look(claude_session: str) -> dict:
     if not hit:
         return {"open": False, "why": "畫面上沒有開著的選單"}
     lines = [l.rstrip() for l in hit["block"].split("\n")]
-    return {"open": True, "fingerprint": hit["fingerprint"],
+    return {"open": True, "ask_id": _asking(pane.entries(), hit["block"]), "fingerprint": hit["fingerprint"],
             "text": "\n".join(l for l in lines if l.strip() and not l.strip().startswith(("─", "╌"))),
             # 要打字的那一項（計畫核准的「Tell Claude what to change」）不給按
             "options": [o["label"] for o in hit["prompt"]["options"]
@@ -442,6 +472,9 @@ def _permission(pane: _Pane, ask_id: str, label: str, fingerprint: str) -> str:
     hit = _open_menu(pane)
     if not hit or not fingerprint or hit["fingerprint"] != fingerprint:
         raise NotSent("畫面上問的已經不是剛才那件事，重新整理再看")
+    now = _asking(entries, hit["block"])
+    if now != ask_id:
+        raise NotSent("畫面上問的不是這個問題，重新整理再看" if now else "同時有好幾件事在等，認不出畫面上問的是哪一件，請到分頁裡回")
     keys = [o["key"] for o in hit["prompt"]["options"]
             if o["label"] == label and o["key"].isdigit() and o["key"] != hit["prompt"]["type_key"]]
     if len(keys) != 1:

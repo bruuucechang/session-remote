@@ -377,3 +377,30 @@ def test_permission_unreadable_after_press_is_unknown(w, monkeypatch):
 def test_choice_other_cursor_never_moves(w):
     w.log, w.screen = [tool(questions=[ONE])], _scr("v358_ask")
     refused(w, "游標沒有移到", ["3"], kind="choice", ask_id="t1", picks=[{"labels": [], "other": "粥"}])
+
+
+# ---------------------------------------------------------------- 同時有好幾個工具在等：畫面上問的是哪一個
+
+
+@pytest.mark.parametrize("other,ask_id", [
+    (tool("Bash", "t2", command="touch other.txt"), "t1"),
+    (tool("Bash", "t2", command="touch v4b"), "t1"),                 # 指令剛好是另一個的開頭：認長的
+    (tool("Bash", "t2", command="touch v4b-ok.txt"), None),          # 一模一樣，分不出來
+    (tool("mcp__x__y", "t2", n=1), None)])                           # 沒有能對的東西
+def test_permission_among_parallel_tools(w, other, ask_id):
+    permission(w)
+    w.log.append(other)
+    seen = answers.look("S")
+    assert seen["ask_id"] == ask_id
+    press = dict(kind="permission", label="Yes", fingerprint=seen["fingerprint"])
+    refused(w, "不是這個問題|認不出", ask_id="t2", **press)
+    if ask_id:
+        w.on = lambda keys, w: setattr(w, "screen", _scr("v358_working"))
+        assert go(ask_id=ask_id, **press) == "delivered"
+
+
+@pytest.mark.parametrize("given,want,same", [
+    ("AB, C", {"A", "AB"}, False), ("AB, A", {"A", "AB"}, True), ("A, AB", {"A", "AB"}, True), ("A, A", {"A"}, False),
+    ("a, b, c", {"a, b", "c"}, True), ("a, b", {"a", "b", "c"}, False), ("", {"A"}, False)])
+def test_same_answer(given, want, same):
+    assert answers._same_answer(given, {screen.squash(x) for x in want}) is same
