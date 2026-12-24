@@ -113,7 +113,7 @@ class _Pane:
         if not hit["path"]:
             raise NotSent("這一格還沒有對話紀錄，核對不了")
         self.session, self.id, self.pids, self.path, self.tty = claude_session, hit["id"], hit["pids"], hit["path"], hit["real_tty"]
-        self.typed = False   # 已經按過任何會留下痕跡的鍵
+        self.submitted = False   # 最後那一鍵按出去了：之後讀不到畫面不能再說「沒有送出」
 
     def entries(self) -> list[dict]:
         return _main(transcripts.read(self.path))
@@ -121,7 +121,9 @@ class _Pane:
     def contents(self) -> str:
         try:
             return iterm.contents(self.id)
-        except iterm.ItermError as e:   # 只是讀，讀不到不影響「有沒有送」
+        except iterm.ItermError as e:
+            if self.submitted:
+                raise _Unsure(str(e)) from e
             raise NotSent(f"讀不到那一格的畫面：{e}") from e
 
     def check_alive(self) -> None:
@@ -130,7 +132,7 @@ class _Pane:
         if sessions.current_session(self.tty) != self.session:
             raise NotSent("那一格已經換成別的對話了")
 
-    def send(self, keys: str, expect: str) -> None:
+    def send(self, keys: str, expect: str, final: bool = False) -> None:
         self.check_alive()
         try:
             iterm.write_if(self.id, keys, expect)
@@ -138,7 +140,7 @@ class _Pane:
             if e.maybe:
                 raise _Unsure(str(e)) from e
             raise NotSent("畫面剛剛換了，沒有送出" if iterm.CHANGED in str(e) else f"送不進那一格：{e}") from e
-        self.typed = True
+        self.submitted = final
 
     def wait(self, test, seconds: float):
         """重讀畫面直到 test(畫面) 有東西；等不到回 None。"""
@@ -179,7 +181,6 @@ def _empty_box(pane: _Pane) -> dict:
     now = gone or screen.input_box(pane.contents())
     if now:
         pane.send(BACKSPACE, now["raw"])
-    pane.typed = False
     if not gone:
         raise NotSent("那一格的輸入框裡有打到一半的字，沒有送出")
     # 收回空格之後灰字可能又出來，拿穩定下來的樣子當核對基準
@@ -216,7 +217,7 @@ def _text(pane: _Pane, ask_id: str, text: str) -> str:
     if not box:
         raise NotSent("字打進去後跟畫面對不上，沒有按送出；字可能還留在那一格的輸入框裡")
     _still_open(pane, ask_id)
-    pane.send(ENTER, box["raw"])
+    pane.send(ENTER, box["raw"], final=True)
 
     def arrived(entries):
         i = next((i for i, e in enumerate(entries) if e.get("uuid") == ask_id), None)
@@ -393,7 +394,7 @@ def _choice(pane: _Pane, ask_id: str, picks: list[dict]) -> str:
         if len(review) != len(questions) or not all(
                 _same_answer(r["answer"], _answer_of(p, q)) for r, p, q in zip(review, picks, questions)):
             raise NotSent("確認頁上的答案跟你選的不一樣，沒有交出去，請到分頁裡看")
-        pane.send("1", hit["block"])
+        pane.send("1", hit["block"], final=True)
     done = _wait_entries(pane, lambda es: _result(es, ask_id), DELIVER)
     if not done:
         return "unknown"
@@ -445,7 +446,7 @@ def _permission(pane: _Pane, ask_id: str, label: str, fingerprint: str) -> str:
             if o["label"] == label and o["key"].isdigit() and o["key"] != hit["prompt"]["type_key"]]
     if len(keys) != 1:
         raise NotSent("沒有這個選項，重新整理再選一次")
-    pane.send(keys[0], hit["block"])
+    pane.send(keys[0], hit["block"], final=True)
     # 按了同意之後工具可能跑很久，等不到結果；選單不見了就是收到了
     gone = pane.wait(lambda t: (b := screen.menu_block(t)) is None or _fingerprint(b) != fingerprint, STEP)
     return "delivered" if gone else "unknown"

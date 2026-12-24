@@ -347,3 +347,28 @@ def test_permission_changes_right_before_press(w):
 def test_look_without_menu(w):
     w.screen = box()
     assert answers.look("S")["open"] is False
+
+
+# ---------------------------------------------------------------- 最後一鍵之後讀不到畫面：已經送了，不能說沒送
+
+
+def blind_after(w, monkeypatch, last):
+    """按過 last 之後就讀不到畫面。"""
+    def contents(sid):
+        if last in w.sent:
+            raise ItermError("沒回應")
+        return w.screen
+    monkeypatch.setattr(answers.iterm, "contents", contents)
+
+
+def test_text_unreadable_after_enter_is_unknown(w, monkeypatch):
+    idle(w)
+    w.on = lambda keys, w: typing(keys, w) if keys != "\r" else None
+    blind_after(w, monkeypatch, "\r")
+    assert go(text="用 A") == "unknown"
+
+
+def test_permission_unreadable_after_press_is_unknown(w, monkeypatch):
+    seen = permission(w)
+    blind_after(w, monkeypatch, "1")
+    assert go("permission", "t1", label="Yes", fingerprint=seen["fingerprint"]) == "unknown"
