@@ -1,5 +1,7 @@
 """核對後才送的回覆：畫面、對話紀錄、程序都換成假的，看什麼情況准按、按了什麼。真的 Claude 的實測在 tools/live-answer.py。"""
 
+import time
+
 import pytest
 
 from app.repositories.iterm import CHANGED, ItermError
@@ -61,6 +63,7 @@ def w(monkeypatch):
     for k in ("STEP", "DELIVER"):
         monkeypatch.setattr(answers, k, 0.02)
     monkeypatch.setattr(answers, "POLL", 0.001)
+    monkeypatch.setattr(answers, "PASTE", 0)
     return w
 
 
@@ -95,6 +98,21 @@ def test_text_delivered(w):
     idle(w)
     assert go(text="用 A") == "delivered"
     assert w.sent == ["用 A", "\r"]
+
+
+def _gap_before_enter(w, monkeypatch, run):
+    """打字與下一個 Enter 之間隔了幾秒。"""
+    monkeypatch.setattr(answers, "PASTE", 0.05)
+    at = []
+    w.before = lambda keys, _: at.append((keys, time.monotonic()))
+    assert run() == "delivered"
+    i = next(i for i, (k, _) in enumerate(at) if k == "\r")
+    return at[i][1] - at[i - 1][1]
+
+
+def test_text_waits_before_enter(w, monkeypatch):
+    idle(w)
+    assert _gap_before_enter(w, monkeypatch, lambda: go(text="用 A")) >= 0.05
 
 
 def test_text_strips_control_keys(w):
@@ -372,6 +390,16 @@ def test_permission_unreadable_after_press_is_unknown(w, monkeypatch):
     seen = permission(w)
     blind_after(w, monkeypatch, "1")
     assert go("permission", "t1", label="Yes", fingerprint=seen["fingerprint"]) == "unknown"
+
+
+def test_other_waits_after_typing(w, monkeypatch):
+    slept = []
+    monkeypatch.setattr(answers, "PASTE", 0.05)
+    monkeypatch.setattr(answers.time, "sleep", lambda n: slept.append((n, list(w.sent))))
+    hit = {"prompt": {"type_key": "3", "options": [{"key": "3", "label": screen.TYPE_SOMETHING[0]}]}, "block": ""}
+    with pytest.raises(answers.NotSent, match="對不上"):   # 假畫面不會變，這裡只看打完字有先等
+        answers._type_other(answers._Pane("S"), hit, ONE, "粥")
+    assert (0.05, ["粥"]) in slept
 
 
 def test_choice_other_cursor_never_moves(w):

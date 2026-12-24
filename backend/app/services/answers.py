@@ -23,6 +23,7 @@ from . import screen, sessions
 STEP = 3.0        # 按一下之後等畫面變成下一步
 DELIVER = 10.0    # 送出後等對話紀錄出現
 POLL = 0.2
+PASTE = 0.35      # 打完字到按 Enter 至少隔這麼久：太快會被當成同一次貼上，Enter 變成換行
 MAX_TEXT = 2000   # 再長輸入框會捲動，核對不到全文
 ENTER, BACKSPACE, DOWN, UP = "\r", "\x7f", "\x1b[B", "\x1b[A"
 SUBMIT, CANCEL = "Submit answers", "Cancel"
@@ -212,6 +213,7 @@ def _text(pane: _Pane, ask_id: str, text: str) -> str:
         raise NotSent("開頭是 / 或 ! 會變成執行指令，請在前面加個字")
     _still_open(pane, ask_id)
     pane.send(text, _empty_box(pane)["raw"])
+    time.sleep(PASTE)
     want = screen.squash(text)
     box = pane.wait(lambda t: (b := screen.input_box(t)) and _holds(b, want) and b, STEP)
     if not box:
@@ -286,6 +288,7 @@ def _type_other(pane: _Pane, hit: dict | None, q: dict, other: str) -> dict:
     if not screen.squash(_typed(hit)).startswith(screen.squash(screen.TYPE_SOMETHING[0])):
         raise NotSent("那一題的自訂答案已經有字了，請到分頁裡回")
     pane.send(other, hit["block"])
+    time.sleep(PASTE)
     want = screen.squash(other)
     now = pane.wait(lambda t: on_row(t, lambda l: screen.squash(l) == want), STEP)
     if not now:
