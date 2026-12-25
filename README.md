@@ -14,7 +14,7 @@
 <!-- /readme:recent -->
 
 ## 這是什麼
-<!-- readme:about 2026-12-25 -->
+<!-- readme:about 2026-12-26 -->
 session-remote 是一個讓你用 iPhone 查看並操作 Mac 上 iTerm2 內 Claude Code 工作階段的專案。它適合那些離開電腦時，仍希望掌握工作進度的人。專案將兩個帳號的工作階段整合在同一份列表中，讓你能夠閱讀對話、回答選項題與權限提示、輸入文字、中斷工作，或是開啟新的工作階段。
 
 App 不僅能顯示背景工作、額度與 context 使用比例，還提供了小工具、鎖定畫面與動態島支援。設定推播後，當等待回答時會收到通知，完工通知也可自行開啟。若尚未配對，你可以先用展示模式體驗介面。此外，專案支援辨識其他電腦上的工作階段，允許查看對話及在原機繼續工作。
@@ -25,12 +25,12 @@ Mac 服務與手機 App 已上線，主要操作流程已在 iPhone 上驗證；
 <!-- /readme:about -->
 
 ## 架構
-<!-- readme:arch 2026-12-25 -->
-iPhone 上的 SwiftUI app 負責顯示工作階段、對話和操作畫面，透過 API 向 Mac 服務取得資料或送出操作。小工具使用共用的連線設定，自行向服務取得列表；展示模式使用 app 內建的假資料。
+<!-- readme:arch 2026-12-26 -->
+iPhone 上的 SwiftUI app 顯示工作階段、對話與操作畫面，透過 API 向 Mac 服務取得資料和送出操作。小工具使用共用的連線設定，自己向服務取得列表；展示模式則使用 app 內建的假資料。
 
-Mac 上的 FastAPI 服務接收手機請求，再交給服務層整理工作階段、處理操作與通知。資料存取程式負責讀取對話紀錄、查詢程序，以及透過 AppleScript 操作 iTerm2。Claude Code 的 hook 會把工作階段事件回報給服務。
+Mac 上的 FastAPI 服務接收請求後，交給服務層整理工作階段、處理操作與通知；資料存取程式負責讀取對話紀錄、查詢程序，以及透過 AppleScript 操作 iTerm2。Claude Code 的 hook 會把工作階段事件回報給服務。
 
-手機透過 Tailscale 連線並使用通行碼。其他電腦上的工作階段透過 SSH 連接，對話留在原機；設定推播後，通知與即時狀態更新會經 Apple 推播服務送出。專案沒有資料庫或網頁前端，持久化資料以 JSON 檔案儲存。
+手機透過 Tailscale 連線並使用通行碼。其他電腦上的 Claude Code 經 SSH 連接，對話留在原機；設定推播後，通知與即時狀態更新會經 Apple 推播服務送出。專案沒有資料庫或網頁前端，持久化資料以 JSON 檔案儲存。
 
 ```mermaid
 flowchart TD
@@ -43,9 +43,9 @@ flowchart TD
     Server -->|AppleScript 文字與按鍵| Claude
     Claude -->|分頁資訊與終端機畫面| Server
     Files["本機對話、額度與 context 檔案"] -->|JSONL 對話與 JSON 狀態| Server
-    Server -->|工作階段與裝置資料| State["Mac 上的 JSON 狀態檔"]
-    State -->|已儲存的狀態與裝置資料| Server
-    Server -->|SSH 對話讀取與照片上傳| Remote["其他電腦"]
+    Server -->|裝置與設定資料| State["Mac 上的 JSON 狀態檔"]
+    State -->|已儲存的設定與裝置資料| Server
+    Server -->|SSH 讀取請求與照片上傳| Remote["其他電腦"]
     Remote -->|SSH 對話紀錄與反向通道事件| Server
     Server -->|通知與即時狀態更新| APNs["Apple 推播服務"]
     APNs -->|通知與即時狀態更新| App
@@ -55,8 +55,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Entry["ios/Sources/SessionRemoteApp.swift"] -->|建立 app 狀態| Store["ios/Sources/Store.swift"]
-    List["ios/Sources/SessionListView.swift"] -->|讀取列表狀態| Store
+    List["ios/Sources/SessionListView.swift"] -->|讀取工作階段列表| Store["ios/Sources/Store.swift"]
     Store -->|列表請求與事件串流| API["ios/Sources/API.swift"]
     Store -->|儲存連線設定| Shared["ios/Shared/SharedConfig.swift"]
     Widget["ios/Widgets/SessionWidgets.swift"] -->|讀取共用連線設定| Shared
@@ -79,8 +78,8 @@ flowchart TD
     Sessions -->|查詢 Claude 與背景程序| Procs["backend/app/repositories/procs.py"]
     Sessions -->|狀態變更通知| Notify["backend/app/services/notify.py"]
     Notify -->|推播內容| APNs["backend/app/repositories/apns.py"]
-    Transcripts -->|遠端對話讀取| Hosts["backend/app/repositories/hosts.py"]
-    Actions -->|遠端操作| Hosts
+    Transcripts -->|遠端對話讀取請求| Hosts["backend/app/repositories/hosts.py"]
+    Actions -->|遠端目錄查詢與照片上傳| Hosts
 ```
 
 | 資料夾 | 放什麼 |
@@ -122,7 +121,7 @@ flowchart TD
 預設只認 `~/.claude` 一個設定目錄；Mac 要保持喚醒。
 
 ## 怎麼跑
-<!-- readme:run 2026-12-25 -->
+<!-- readme:run 2026-12-26 -->
 以下指令用於安裝、啟動服務與執行測試，請在專案根目錄或指定路徑下執行：
 
 ```bash
