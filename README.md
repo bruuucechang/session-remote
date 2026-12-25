@@ -4,13 +4,13 @@
 
 ## 最近更新
 <!-- readme:recent 自動產生，不要手改 -->
+- [2026-12-25](docs/worklog/2026-12-25.md)：docs(readme): 更新最近更新；docs(readme): 重寫說明與架構
 - [2026-12-24](docs/worklog/2026-12-24.md)：修正送字時因分頁狀態變動導致字送錯格的問題，改用 session id 參照定位，並新增錯誤回報機制區分「確定沒送」與「不確定」；完成「核對後才送」功能：回覆時指定「哪個 Claude 對話的哪個問題」，分頁、程序、對話紀錄、畫面都對得上才按，最後一次核對和按鍵在同一次腳本裡完成
 - [2026-12-23](docs/worklog/2026-12-23.md)：docs(readme): 更新最近更新
 - [2026-12-22](docs/worklog/2026-12-22.md)：docs(readme): 更新最近更新
 - [2026-12-21](docs/worklog/2026-12-21.md)：docs(readme): 更新最近更新
 - [2026-12-20](docs/worklog/2026-12-20.md)：docs(readme): 更新最近更新
 - [2026-12-19](docs/worklog/2026-12-19.md)：docs(readme): 更新最近更新
-- [2026-12-18](docs/worklog/2026-12-18.md)：docs(readme): 更新最近更新
 <!-- /readme:recent -->
 
 ## 這是什麼
