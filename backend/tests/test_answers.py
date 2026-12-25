@@ -334,6 +334,48 @@ def test_choice_review_differs(w, review):
     refused(w, "確認頁", ["2", "1", "3", *["\x1b[B"] * 4, "\r"], kind="choice", ask_id="t1", picks=TWO)
 
 
+# ---------------------------------------------------------------- 題目長到換行（2026-12-26 Office 送不出去）
+# v2.1.358 把題目畫成引言，每行開頭有「│ 」；題目一換行，這個符號就夾在字中間，舊的比對認不出是同一題。
+# 畫面是 24 行 × 118 欄的虛擬終端機裡真的 Claude 畫的（跟 mini 上出事的兩格一樣大）。
+
+LONG = {"question": "測試題：這次的重審還剩 3 條我判定不修（一條是刻意改的、另兩條實測或讀程式後判定是誤報），排進佇列這一步被擋下。要怎麼處理？",
+        "multiSelect": False, "options": [{"label": "重審一次再排 (Recommended)"}, {"label": "照現狀排"}, {"label": "先不推，你自己看"}]}
+LONG_A = {"question": "測試題：核對頁最上面一節已更新。陰影的驗收要看哪個鏡頭高度？（人眼高度 1.7 公尺時，前方小坡擋住了那片草；越肩鏡頭 3.2 公尺看得到一大片）",
+          "multiSelect": False, "options": [{"label": "看越肩高度 (Recommended)"}, {"label": "人眼高度也要看得到"}]}
+LONG_B = {"question": "測試題：這次（遠處藍白空氣、一團團有明暗的雲、幀數已省回上一節的水準）可以推上去嗎？",
+          "multiSelect": False, "options": [{"label": "可以，推上去 (Recommended)"}, {"label": "還要改"}]}
+
+
+def test_choice_single_wrapped_question(w):
+    w.log, w.screen = [tool(questions=[LONG])], _scr("v358_ask_wrapped")
+    w.on = lambda keys, w: w.log.append(done(**{LONG["question"]: "照現狀排"}))
+    assert go("choice", "t1", picks=[{"labels": ["照現狀排"], "other": ""}]) == "delivered"
+    assert w.sent == ["2"]
+
+
+def test_choice_two_wrapped_questions(w):
+    pages = iter([_scr("v358_multi_wrapped_2"), _scr("v358_multi_wrapped_review")])
+
+    def on(keys, w):
+        if "Submit answers" in w.screen:
+            w.log.append(done(**{LONG_A["question"]: "看越肩高度 (Recommended)", LONG_B["question"]: "可以，推上去 (Recommended)"}))
+        else:
+            w.screen = next(pages)
+    w.log, w.screen, w.on = [tool(questions=[LONG_A, LONG_B])], _scr("v358_multi_wrapped_1"), on
+    picks = [{"labels": ["看越肩高度 (Recommended)"], "other": ""}, {"labels": ["可以，推上去 (Recommended)"], "other": ""}]
+    assert go("choice", "t1", picks=picks) == "delivered"
+    assert w.sent == ["1", "1", "1"]
+
+
+@pytest.mark.parametrize("q", [
+    {**LONG, "question": LONG["question"].replace("3 條", "4 條")},         # 換行前後差一個字
+    {**LONG, "question": LONG["question"] + "還是先等等？"},                   # 畫面上的只是開頭
+    {**LONG, "question": "│" + LONG["question"]}])
+def test_choice_wrapped_question_still_checked(w, q):
+    w.log, w.screen = [tool(questions=[q])], _scr("v358_ask_wrapped")
+    refused(w, "畫面上不是第 1 題", kind="choice", ask_id="t1", picks=[{"labels": ["照現狀排"], "other": ""}])
+
+
 # ---------------------------------------------------------------- 權限提示
 
 

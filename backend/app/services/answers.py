@@ -14,6 +14,7 @@ NotSent＝Claude 確定沒收到這個答案；result "unknown"＝不確定。**
 """
 
 import hashlib
+import re
 import threading
 import time
 
@@ -245,6 +246,11 @@ def _clean(text: str) -> str:
 # ---------------------------------------------------------------- 選項題
 
 
+# v2.1.358 的選單把題目畫成引言，每一行開頭有「│ 」。題目短時它在最前面、不礙事；題目長到換行，
+# 它就夾在字中間，整段比不到（2026-12-26 mini 兩格 24×118 的長題目都因此送不出去）。比題目前先拿掉每行開頭那一個
+_GUTTER = re.compile(r"^(\s*)│ ?", re.M)
+
+
 def _match(text: str, q: dict) -> dict | None:
     """畫面上開著的是不是 q 這一題。是就回 {prompt, block}。"""
     prompt, block = screen.parse_prompt(text), screen.menu_block(text)
@@ -260,7 +266,7 @@ def _match(text: str, q: dict) -> dict | None:
     if not all(o["label"] and w.startswith(screen.squash(o["label"])) for o, w in zip(opts, want)):
         return None
     plain = lambda s: "".join(c for c in screen.squash(s) if c not in "*_`")
-    if plain(q.get("question", "")) not in plain(block):
+    if plain(q.get("question", "")) not in plain(_GUTTER.sub(r"\1", block)):
         return None
     return {"prompt": prompt, "block": block}
 
