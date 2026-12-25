@@ -87,6 +87,8 @@ backend/app/repositories/    ← 唯一碰外面的地方（iTerm2、ps、紀錄
   實機回歸：`backend/.venv/bin/python tools/live-answer.py`（隱藏的官方 iTerm2＋haiku，約 3 分鐘，可帶情境名只跑一種）。
 - **Claude Code 的畫面會改版**：v2.1.358 頁尾變小寫、確認頁只剩「顏色:  綠」這種行；`screen.py` 認不出來就會說沒有選單。
   新樣本在 `backend/tests/screens/v358_*.txt`。輸入框的灰色建議字跟草稿在純文字裡一樣，按一個空格會消失的才是建議字。
+- **v2.1.358 的選單把題目畫成引言，每行開頭有「│ 」**：題目長到換行時這個符號夾在字中間，`answers._match` 以前整段比不到，
+  office 送答一律回「畫面上不是第 1 題」（2026-12-26 mini 24×118 的兩格）。比題目前先拿掉每行開頭那一個；樣本 `v358_*wrapped*.txt` 是 24×118 虛擬終端機裡真的 Claude 畫的。
 - **文字跟 Enter 要分兩次送、中間隔 ~0.35 秒**，一起送 Claude Code 會當成貼上，Enter 變換行。
 - **iTerm2 開新視窗／分頁會把自己拉到最前面**（它被隱藏時例外）。`iterm.new_tab` 會把原本在前面的 app 切回去。
   `current window` 在 iTerm2 被隱藏時是 missing value，要用 `first window`。
